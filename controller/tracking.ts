@@ -8,7 +8,19 @@ export type Observed = {
   pinch: number
   pair: boolean
 }
-type Track = { id: number; points: Point[]; at: number; pinching: boolean }
+type Track = { id: number; points: Point[]; at: number; pose: Hand['pose']; missed: boolean }
+const trackLifetime = 280
+
+// После разрыва проверяем запястье и костяшки по границам прежней ладони.
+// Совпадения подписи Left/Right недостаточно, особенно при двух руках.
+function nearbyPalm(previous: Point[], raw: Point[], width: number, height: number) {
+  const distance = (p: Point, q: Point) => Math.hypot((p.x - q.x) * width, (p.y - q.y) * height)
+  const span = distance(previous[5], previous[17])
+  const ratio = distance(raw[5], raw[17]) / span
+  if (ratio < 0.65 || ratio > 1.55) return false
+  const reach = Math.min(height * 0.15, span * 0.9)
+  return [0, 5, 9, 17].every((i) => distance(previous[i], { x: 1 - raw[i].x, y: raw[i].y }) < reach)
+}
 
 function clamp(x: number, min = 0, max = 1) {
   return Math.min(max, Math.max(min, x))
@@ -99,12 +111,16 @@ export class Tracker {
 
       const prior = this.tracks.get(side)
       const dt = prior ? at - prior.at : Infinity
+      const returning = prior?.missed || dt > 180
       const same =
         prior &&
-        dt <= 180 &&
+        dt <= trackLifetime &&
         dt > 0 &&
-        Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18
-      const amount = same ? 1 - Math.exp(-dt / 40) : 1
+        (returning
+          ? nearbyPalm(prior.points, raw, width, height)
+          : Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18)
+      // Первый кадр после пропуска берём целиком, старую позу не дорисовываем.
+      const amount = same && !returning ? 1 - Math.exp(-dt / 40) : 1
       const points = raw.map(({ x, y }, i) => ({
         x: (1 - x) * amount + (prior?.points[i].x ?? 0) * (1 - amount),
         y: y * amount + (prior?.points[i].y ?? 0) * (1 - amount),
@@ -132,9 +148,19 @@ export class Tracker {
         dy(3, 4) > palm * 0.18 &&
         Math.abs(dx(2, 4)) < dy(2, 4) * 0.85 &&
         dy(5, 4) > palm * 0.22
-      const pair = index && middle && rFold && pFold
+      // Для «Интервала» кончик согнутого пальца может проецироваться чуть
+      // выше его среднего сустава. Гистерезис относится только к этой позе,
+      // строгие критерии кулака, открытой ладони и щипка остаются прежними.
+      const holdingPair = same && prior.pose === 'two'
+      const raised = (tip: number) =>
+        dist(tip, 0) - dist(tip - 2, 0) > palm * (holdingPair ? 0.03 : 0.075) &&
+        dist(tip, tip - 3) > dist(tip - 2, tip - 3) * (holdingPair ? 1.05 : 1.15)
+      const tucked = (tip: number) =>
+        dist(tip, 0) - dist(tip - 2, 0) < palm * (holdingPair ? 0.12 : 0.06) &&
+        dist(tip, tip - 3) < palm * (holdingPair ? 0.95 : 0.88)
+      const pair = raised(8) && raised(12) && tucked(16) && tucked(20)
       const [close, release] = this.calibration.pinchRange
-      const pinching = same && prior.pinching ? pinch <= release : pinch < close
+      const pinching = same && !returning && prior.pose === 'pinch' ? pinch <= release : pinch < close
       const id = same ? prior.id : this.next++
       let pose: Hand['pose'] = 'other'
       // У кулака большой палец может перекрывать указательный. Щипок
@@ -147,7 +173,7 @@ export class Tracker {
       else if (index && middle && ring && pinky) pose = 'open'
       else if (index && mFold && rFold && pFold) pose = 'point'
 
-      active.set(side, { id, at, points, pinching: pose === 'pinch' })
+      active.set(side, { id, at, points, pose, missed: false })
       // Для выбора границы центральных 80% соответствуют краям viewport.
       // Для перемещения и навигации сохраняем исходный масштаб кадра.
       const { x, y } =
@@ -159,6 +185,13 @@ export class Tracker {
       const angle = (Math.atan2(-dy(17, 5), dx(17, 5)) * 180) / Math.PI
       const hand: Hand = { id, pose, x, y, angle, spread: clamp(spread, 0, 10) }
       observed.push({ hand, points, pinch, pair })
+    }
+    // Сохраняем только данные для сопоставления. Невидимую кисть в
+    // observed не добавляем, срок отсчитываем от последней реальной точки.
+    for (const [side, track] of this.tracks) {
+      if (active.has(side) || at <= track.at || at - track.at > trackLifetime) continue
+      if (detections.filter((d) => d.side === side).length > 1) continue
+      active.set(side, { ...track, missed: true })
     }
     this.tracks = active
     observed.sort((a, b) => a.hand.id - b.hand.id)

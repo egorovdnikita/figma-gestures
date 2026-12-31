@@ -45,7 +45,7 @@ test('Зеркало применяется один раз, измерения 
   near(h.angle, 0)
 })
 
-test('Сглаживание учитывает время. После потери нужен новый захват', () => {
+test('Короткий пропуск сохраняет ID, но первая новая точка не тянется к старой', () => {
   const input = hand()
   const tracker = new Tracker()
   const first = detect(tracker, input)
@@ -57,9 +57,100 @@ test('Сглаживание учитывает время. После поте�
   assert.deepEqual(tracker.update([input], 1280, 720, 80), [])
   input.score = 0.9
   const third = detect(tracker, input, 120)
-  assert.notEqual(third.hand.id, second.hand.id)
+  assert.equal(third.hand.id, second.hand.id)
   near(third.hand.x, first.hand.x - 0.05)
   assert.notEqual(third.hand.id, detect(tracker, input, 750).hand.id)
+})
+
+test('После пропуска до 280 мс возвращается только ID близкой кисти на той же стороне', () => {
+  const tracker = new Tracker()
+  const handA = hand()
+  const original = detect(tracker, handA)
+  for (let at = 40; at < 280; at += 40) {
+    // Нельзя имитировать движение, удержание или подтверждение, пока кисти нет.
+    assert.deepEqual(tracker.update([], 1280, 720, at), [])
+  }
+  handA.points.forEach((point) => {
+    point.x += 0.025
+  })
+  const back = detect(tracker, handA, 280)
+  assert.equal(back.hand.id, original.hand.id)
+  near(back.hand.x, original.hand.x - 0.025)
+  assert.deepEqual(tracker.update([], 1280, 720, 320), [])
+  assert.notEqual(detect(tracker, handA, 570).hand.id, original.hand.id)
+})
+
+test('Другая сторона, скачок положения и неоднозначная метка исключают возврат ID', () => {
+  for (const change of ['side', 'jump', 'duplicate', 'shape']) {
+    const tracker = new Tracker()
+    const input = hand()
+    const original = detect(tracker, input)
+    const missing = change === 'duplicate' ? [hand(), hand()] : []
+    assert.deepEqual(tracker.update(missing, 1280, 720, 40), [])
+    if (change === 'side') input.side = 'Left'
+    if (change === 'jump')
+      input.points.forEach((p) => {
+        p.x += 0.17
+      })
+    if (change === 'shape') input.points[9].y -= 0.22
+    assert.notEqual(detect(tracker, input, 80).hand.id, original.hand.id, change)
+  }
+})
+
+test('Небольшое дрожание согнутых пальцев не сбрасывает Интервал', () => {
+  const input = hand()
+  const tracker = new Tracker()
+  function fingertips(y: number[]) {
+    y.forEach((value, i) => {
+      input.points[8 + i * 4].y = value / 720
+    })
+  }
+  // Два поднятых пальца чуть согнуты, кончики остальных рядом со средними суставами.
+  fingertips([340, 331, 345, 357])
+  assert.equal(detect(tracker, input).hand.pose, 'two')
+  // Поза на границе различимости может удерживаться, но не начинать новый захват.
+  fingertips([346, 337, 339, 351])
+  assert.notEqual(detect(new Tracker(), input).hand.pose, 'two')
+  for (let t = 40; t <= 520; t += 40) assert.equal(detect(tracker, input, t).hand.pose, 'two')
+  // Выпрямленные пальцы и кулак должны немедленно выйти из зоны удержания.
+  assert.equal(detect(tracker, hand(), 680).hand.pose, 'open')
+  const closed = hand()
+  fold(closed, 8, 12, 16, 20)
+  closed.points[4] = { ...closed.points[8] }
+  assert.equal(detect(tracker, closed, 840).hand.pose, 'fist')
+})
+
+test('Краткий пропуск сохраняет ID кисти, но не переносит кулак на следующий кадр', () => {
+  const tracker = new Tracker()
+  const input = hand()
+  fold(input, 8, 12, 16, 20)
+  input.points[4] = { ...input.points[8] }
+  const fist = detect(tracker, input).hand
+  assert.equal(fist.pose, 'fist')
+  assert.deepEqual(tracker.update([], 1280, 720, 40), [])
+  const next = hand()
+  fold(next, 16, 20)
+  const restored = detect(tracker, next, 80).hand
+  assert.equal(restored.id, fist.id)
+  assert.equal(restored.pose, 'two')
+})
+
+test('Две кисти сохраняют свои ID, пропуск одной не удваивает вторую', () => {
+  const tracker = new Tracker()
+  const left = hand('Left')
+  const right = hand()
+  left.points.forEach((point) => {
+    point.x -= 0.25
+  })
+  const original = tracker.update([left, right], 1280, 720, 0).map((o) => o.hand.id)
+  assert.deepEqual(
+    tracker.update([right], 1280, 720, 40).map((o) => o.hand.id),
+    original.slice(1),
+  )
+  assert.deepEqual(
+    tracker.update([right, left], 1280, 720, 80).map((o) => o.hand.id),
+    original,
+  )
 })
 
 test('Неоднозначная идентичность и частично обрезанная кисть не отправляются', () => {

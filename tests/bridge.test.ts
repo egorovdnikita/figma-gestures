@@ -15,7 +15,8 @@ async function fixture(t: test.TestContext) {
   if (!addr || typeof addr === 'string') throw Error()
   await new Promise<void>((r) => free.close(() => r()))
   const port = addr.port
-  const bridge = makeBridge({ port, now: () => time, log: () => {} })
+  const logs: string[] = []
+  const bridge = makeBridge({ port, now: () => time, log: (s: string) => logs.push(s) })
   bridge.server.listen(port, HOST)
   await once(bridge.server, 'listening')
   t.after(bridge.stop)
@@ -51,6 +52,7 @@ async function fixture(t: test.TestContext) {
   return {
     panel,
     peer,
+    logs,
     pair,
     code,
     advance: (dt: number) => {
@@ -125,6 +127,13 @@ test('Последовательность, назначение, версия, 
     null,
   )
   assert.equal(receiver('main')(encode(1, { type: 'ready', code: 'abc' } as any)), null)
+  for (const dest of ['fromPlugin', 'fromCamera', 'main'] as const)
+    assert.equal(receiver(dest)(encode(1, { type: 'probe' })), null)
+  for (const dest of ['plugin', 'camera'] as const) {
+    const read = receiver(dest)
+    assert.equal(read(encode(1, { type: 'probe', unexpected: true } as any)), null)
+    assert.deepEqual(read(encode(1, { type: 'probe' })), { type: 'probe' })
+  }
 })
 test('Действующий код принимается на 119-й секунде при живой панели', { timeout: 3000 }, async (t) => {
   const { pair, panel, advance, check } = await fixture(t)
@@ -169,5 +178,55 @@ test(
     assert.equal((await peer.next()).type, 'pong')
     check()
     assert.equal((await peer.next()).type, 'error')
+  },
+)
+test(
+  'Проверки от моста держат связь без клиентских таймеров на калибровке и после неё',
+  { timeout: 5000 },
+  async (t) => {
+    const { pair, panel, advance, check, logs, code } = await fixture(t)
+    const cam = await pair()
+    assert.equal((await panel.next()).type, 'paired')
+    assert.equal((await cam.next()).type, 'paired')
+    for (let second = 0; second < 60; second++) {
+      if (second === 15) {
+        cam.send({ type: 'ready' })
+        assert.equal((await panel.next()).type, 'ready')
+      }
+      advance(1000)
+      check()
+      check()
+      for (const client of [panel, cam]) {
+        assert.deepEqual(await client.next(), { type: 'probe' })
+        client.send({ type: 'ping' })
+        assert.equal((await client.next()).type, 'pong')
+      }
+    }
+    // Диагностика учитывает только известный статус и никогда не копирует строку клиента.
+    panel.socket.close(4001, 'unsafe-' + code)
+    assert.match((await cam.next()).message, /Figma не отвечает/)
+    assert.ok(logs.some((s) => s.includes('Figma не отвечает')))
+    assert.ok(logs.every((s) => !s.includes(code) && !s.includes('unsafe')))
+  },
+)
+test(
+  'Отправка проверок не продлевает сеанс, если страница камеры перестала отвечать',
+  { timeout: 3000 },
+  async (t) => {
+    const { pair, panel, advance, check } = await fixture(t)
+    const cam = await pair()
+    await panel.next()
+    await cam.next()
+    for (let i = 0; i < 4; i++) {
+      advance(1000)
+      check()
+      assert.equal((await panel.next()).type, 'probe')
+      panel.send({ type: 'ping' })
+      assert.equal((await panel.next()).type, 'pong')
+    }
+    advance(501)
+    check()
+    assert.match((await panel.next()).message, /Нет ответа от страницы камеры/)
+    assert.equal((await (await pair()).next()).type, 'error')
   },
 )

@@ -232,3 +232,23 @@ test('Обзор одной ладонью без скачка, переход �
   assert.deepEqual(view.center, center)
   close(view.zoom, 2)
 })
+
+test('Обзор — краткая ошибка позы останавливает холст и не требует заново держать ладонь', () => {
+  const { canvas, view } = setup()
+  const frame = (time: number, x: number, pose: Hand['pose'] = 'open', id = 1) =>
+    canvas.browse({ time, hands: [hand(x, 0.5, pose, id)] }, view)
+  frame(0, 0.4)
+  frame(300, 0.4)
+  frame(350, 0.5)
+  const before = { ...view.center }
+  frame(400, 0.8, 'other')
+  frame(450, 0.8)
+  assert.deepEqual(view.center, before)
+  frame(500, 0.9)
+  close(view.center.x, before.x - 80)
+  const after = { ...view.center }
+  frame(550, 0.8, 'other')
+  frame(600, 0.2, 'open', 2)
+  frame(650, 0.4, 'open', 2)
+  assert.deepEqual(view.center, after)
+})

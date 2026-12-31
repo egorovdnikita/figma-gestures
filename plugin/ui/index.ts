@@ -60,6 +60,7 @@ let compact = false
 let until = 0
 let pending: number | undefined
 let controlsKey = ''
+let lastTracked = -Infinity
 
 function text(id: string, value = '') {
   const el = get(id)
@@ -154,9 +155,15 @@ function controls({
 
 function readout(s: State) {
   const { active, target, mode, preview, map, tx, tracking, notice, progress } = s
+  // Убираем мерцание заголовка на одиночном пустом кадре. Кнопка и
+  // запись зависят от фактического tracking и блокируются сразу.
+  const now = performance.now()
+  if (!active) lastTracked = -Infinity
+  else if (tracking) lastTracked = now
+  const visible = now - lastTracked < 150
   status(
-    active ? (tracking ? 'Управление активно' : 'Ищу руку') : 'Камера включена · Пауза',
-    active && tracking ? 'on' : 'wait',
+    active ? (visible ? 'Управление активно' : 'Ищу руку') : 'Камера включена · Пауза',
+    active && visible ? 'on' : 'wait',
   )
   const selecting = mode === 'select'
   const moving = mode === 'browse'
@@ -241,6 +248,7 @@ const link = connection(
     session = next
     until = next.stage === 'code' ? Date.now() + 120000 : 0
     if (next.stage !== 'ready') {
+      lastTracked = -Infinity
       measure()
       pending = undefined
       get('address').hidden = true

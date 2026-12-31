@@ -33,6 +33,8 @@ const names: Record<Mode, string> = {
 }
 let snap: Snapshot | undefined,
   seq = 0,
+  approval = 0,
+  selectionVersion = 0,
   last = 0,
   busy = false,
   zoom = 0,
@@ -90,8 +92,8 @@ function fail(e: unknown) {
   }
   render()
 }
-function lose() {
-  gesture.lost()
+function lose(resetGesture = true) {
+  if (resetGesture) gesture.lost()
   canvas.reset()
   state.tracking = false
   state.tx = undefined
@@ -133,8 +135,9 @@ function frame(m: Frame) {
   }
   const b = figma.viewport.bounds
   const kind = gesture.update(m, state.mode, state.step, b.width, b.height, snap?.target.box.width)
+  if (kind === 'uncertain') return
   if (kind === 'lost') {
-    lose()
+    lose(false)
     return
   }
   last = m.time
@@ -153,7 +156,8 @@ function frame(m: Frame) {
     const next = preview(snap, gesture.change)
     state.preview = next
     if (gesture.phase === 'review') {
-      if (next.changed) state.tx = snap.tx
+      // После нового захвата старый клик из очереди UI больше не действителен.
+      if (next.changed) state.tx = ++approval
       else {
         clear(true)
         notice('Значение не изменилось. Повтори жест')
@@ -162,7 +166,7 @@ function frame(m: Frame) {
   }
   // События Plugin API не сообщают, какой файл Desktop сейчас на переднем плане.
   // Жест фиксирует намерение, а право на запись даёт действие в исходном iframe.
-  if (kind === 'confirm') void confirm(snap?.tx, false)
+  if (kind === 'confirm') void confirm(state.tx, false)
 }
 async function confirm(tx: number | undefined, local: boolean) {
   if (
@@ -174,7 +178,7 @@ async function confirm(tx: number | undefined, local: boolean) {
     !state.active ||
     !state.ready ||
     !state.tracking ||
-    Date.now() - last > 500 ||
+    Date.now() - last > 200 ||
     gesture.phase !== 'review'
   )
     return
@@ -183,6 +187,7 @@ async function confirm(tx: number | undefined, local: boolean) {
     return
   }
   const current = snap
+  const version = selectionVersion
   busy = true
   state.tx = undefined
   render()
@@ -192,9 +197,10 @@ async function confirm(tx: number | undefined, local: boolean) {
       { ...gesture.change },
       () =>
         snap === current &&
+        selectionVersion === version &&
         state.active &&
         state.tracking &&
-        Date.now() - last <= 500 &&
+        Date.now() - last <= 200 &&
         figma.viewport.zoom === zoom,
     )
     clear(true)
@@ -270,7 +276,14 @@ async function handle(m: Command) {
       await confirm(m.tx, true)
       break
     case 'frame':
-      if (!state.active || busy) return
+      if (!state.active) return
+      if (busy) {
+        if (m.time > (state.frameTime || 0)) {
+          if (m.time - last > 200 || !gesture.hasHands(m.hands)) lose()
+          else if (state.tracking) last = m.time
+        }
+        return
+      }
       frame(m)
       break
   }
@@ -298,6 +311,7 @@ function changed() {
 let page = figma.currentPage
 page.on('nodechange', changed)
 figma.on('selectionchange', () => {
+  selectionVersion++
   if (!busy) {
     if (gesture.phase === 'wait' && !snap) {
       refresh()
@@ -325,6 +339,10 @@ const timer = setInterval(() => {
     }
     if (!state.active || busy) return
     if (expire()) render()
+    else if (state.tracking && state.frameTime && Date.now() - state.frameTime > 200) {
+      lose()
+      render()
+    }
     if (snap && zoom !== figma.viewport.zoom) interrupt('Масштаб изменился. Повтори жест')
     if (state.mode === 'select' && canvas.map) {
       const b = figma.viewport.bounds,

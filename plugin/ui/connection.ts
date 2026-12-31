@@ -37,12 +37,12 @@ export function connection(onSession: (session: Session) => void, onState: (stat
   let socket: WebSocket | undefined
   let heartbeat = 0
 
-  function disconnect(error?: string) {
+  function disconnect(error?: string, status?: number) {
     clearInterval(heartbeat)
     report = undefined
     const old = socket
     socket = undefined
-    if (old?.readyState === WebSocket.OPEN && error?.startsWith('Figma не отвечает')) old.close(4001)
+    if (old?.readyState === WebSocket.OPEN && status) old.close(status)
     else old?.close()
     send({ type: 'disconnect' })
     onSession({ stage: 'offline', error })
@@ -62,9 +62,23 @@ export function connection(onSession: (session: Session) => void, onState: (stat
     socket = current
     let seq = 0
     let lastPong = Date.now()
+    let lastProbe = -Infinity
     let paired = false
     const fromBridge = receiver('plugin')
     const write = (body: FromPlugin) => current.send(encode(++seq, body))
+    // В фоне Desktop может редко запускать setInterval. Каждый запрос моста
+    // дополнительно проверяет, что основной код Figma по-прежнему отвечает.
+    function check(probe = false) {
+      if (current !== socket || current.readyState !== WebSocket.OPEN) return
+      const now = Date.now()
+      if (paired && now - lastPong >= 4000)
+        return disconnect('Нет ответа от сервиса. Подключись заново.', 4002)
+      if (paired && now - lastState >= 4000) return disconnect('Figma не отвечает. Перезапусти плагин.', 4001)
+      if (probe) lastProbe = now
+      else if (now - lastProbe < 1000) return
+      if (now - lastState >= 900) send({ type: 'tick' })
+      write({ type: 'ping' })
+    }
     let rendered = 0
     report = (time) => {
       const end = Date.now()
@@ -85,19 +99,17 @@ export function connection(onSession: (session: Session) => void, onState: (stat
       lastState = lastPong = Date.now()
       send({ type: 'connect' })
       write({ type: 'connect' })
-      heartbeat = window.setInterval(() => {
-        const now = Date.now()
-        if (paired && now - lastPong >= 4000) return disconnect('Нет ответа от сервиса. Подключись заново.')
-        if (paired && now - lastState >= 4000) return disconnect('Figma не отвечает. Перезапусти плагин.')
-        if (now - lastState >= 900) send({ type: 'tick' })
-        if (current.readyState === WebSocket.OPEN) write({ type: 'ping' })
-      }, 1000)
+      heartbeat = window.setInterval(check, 1000)
     }
     current.onmessage = (event) => {
       if (current !== socket) return
       const message = fromBridge(event.data)
       if (!message) return disconnect('Ошибка обмена. Подключись заново.')
       switch (message.type) {
+        case 'probe':
+          if (!paired) return disconnect('Нарушен порядок событий. Подключись заново.')
+          check(true)
+          break
         case 'pong':
           lastPong = Date.now()
           break

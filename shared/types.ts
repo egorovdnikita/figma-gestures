@@ -44,10 +44,10 @@ export type Frame = { hands: Hand[]; time: number }
 export type FromCamera =
   { type: 'pair'; code: string } | { type: 'ready' } | ({ type: 'frame' } & Frame) | { type: 'ping' }
 export type FromPlugin = { type: 'connect' | 'ping' } | { type: 'rendered'; time: number; end: number }
-export type ToCamera = { type: 'paired' | 'pong' } | { type: 'error'; message: string }
+export type ToCamera = { type: 'paired' | 'pong' | 'probe' } | { type: 'error'; message: string }
 export type ToPlugin =
   | { type: 'code'; code: string }
-  | { type: 'paired' | 'ready' | 'pong' }
+  | { type: 'paired' | 'ready' | 'pong' | 'probe' }
   | ({ type: 'frame' } & Frame)
   | { type: 'error'; message: string }
 export type Command =

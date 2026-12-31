@@ -43,6 +43,8 @@ async function setup() {
   class Socket {
     static OPEN = 1
     readyState = 1
+    reply = true
+    status?: number
     onmessage!: (e: { data: string }) => void
     onopen!: () => void
     packets: any[] = []
@@ -54,12 +56,13 @@ async function setup() {
       const m = readWS(s)
       assert.ok(m)
       this.packets.push(m)
-      if (m.type === 'ping') this.emit({ type: 'pong' })
+      if (m.type === 'ping' && this.reply) this.emit({ type: 'pong' })
     }
     emit(m: ToPlugin) {
       this.onmessage({ data: encode(++seq, m) })
     }
-    close() {
+    close(status?: number) {
+      this.status = status
       this.readyState = 3
     }
   }
@@ -97,7 +100,16 @@ async function setup() {
     }
     callbacks.message({ source: null, data: { pluginMessage: encode(++id, state) } })
   }
-  return { socket: socket!, tick, events, update, states }
+  return {
+    socket: socket!,
+    tick,
+    events,
+    update,
+    states,
+    advance: (ms: number) => {
+      now += ms
+    },
+  }
 }
 test('Панель сохраняет код всё время ожидания и отключается при зависании main после сопряжения', async () => {
   const { tick, socket, events } = await setup()
@@ -124,6 +136,40 @@ test('Панель принимает пересланный ответ Desktop 
   assert.equal(stamps.length, 8)
   assert.deepEqual(Object.keys(stamps[0]).sort(), ['end', 'time', 'type'])
   assert.equal(stamps[0].end - stamps[0].time, 10)
+})
+test('Панель без setInterval отвечает на probe, проверяет main и отключается при его зависании', async () => {
+  const { socket, advance, events, update } = await setup()
+  socket.emit({ type: 'code', code: '000123' })
+  socket.emit({ type: 'paired' })
+  for (let i = 0; i < 60; i++) {
+    advance(1000)
+    socket.emit({ type: 'probe' })
+    assert.equal(events.at(-1), 'tick')
+    update()
+    assert.equal(socket.readyState, 1)
+  }
+  assert.equal(events.filter((e) => e === 'tick').length, 60)
+  assert.equal(socket.packets.filter((p) => p.type === 'ping').length, 60)
+  for (let i = 0; i < 4; i++) {
+    advance(1000)
+    socket.emit({ type: 'probe' })
+  }
+  assert.equal(socket.readyState, 3)
+  assert.equal(socket.status, 4001)
+  assert.equal(events.at(-1), 'disconnect')
+})
+test('Запросы без ответного pong не маскируют отказ канала панели', async () => {
+  const { socket, advance, update } = await setup()
+  socket.emit({ type: 'code', code: '000123' })
+  socket.emit({ type: 'paired' })
+  socket.reply = false
+  for (let i = 0; i < 4; i++) {
+    advance(1000)
+    update()
+    socket.emit({ type: 'probe' })
+  }
+  assert.equal(socket.readyState, 3)
+  assert.equal(socket.status, 4002)
 })
 test('Метрика обновления панели считает только новые состояния за 60 секунд', (t) => {
   let now = 10000

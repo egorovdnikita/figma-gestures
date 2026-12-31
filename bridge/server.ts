@@ -71,6 +71,7 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
     until = 0,
     attempts = 0,
     lastTime = 0,
+    lastProbe = 0,
     ready = false
   // Только отметки времени. После агрегирования и при разрыве буфер очищается.
   let sampleStart = 0,
@@ -84,7 +85,8 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
     ready = false
     lastTime = 0
     for (const p of pair) if (p) finish(p, message)
-    log('Сеанс завершён')
+    // Причина формируется в сервисе. Текст закрытия сокета от клиента не записываем.
+    log('Сеанс завершён · ' + message)
   }
   function check() {
     const t = now()
@@ -92,8 +94,22 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
     // Пока человек вводит код в Chrome, Desktop может замедлить таймеры iframe.
     // До сопряжения нет камеры и команд. Код живёт до закрытия сокета или истечения срока.
     for (const p of peers) {
-      if (p === panel && code) continue
-      if (t - p.last > 4500) p.ws.terminate()
+      if ((p === panel && code) || t - p.last <= 4500) continue
+      if (p === panel || p === camera) {
+        clear(
+          p === panel
+            ? 'Нет ответа от панели. Подключи плагин заново.'
+            : 'Нет ответа от страницы камеры. Подключись заново.',
+        )
+      }
+      p.ws.terminate()
+    }
+    // События WebSocket продолжают обрабатываться при замедлении таймеров
+    // в фоновых вкладках. Проверяем JS обеих сторон, а не только сетевой стек.
+    if (panel && camera && t - lastProbe >= 1000) {
+      lastProbe = t
+      send(panel, { type: 'probe' })
+      send(camera, { type: 'probe' })
     }
   }
   const timer = setInterval(check, 500)
@@ -118,14 +134,19 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
       ws.on('close', (status) => {
         peers.delete(p)
         if (p === panel || p === camera) {
-          const reason =
-            status === 4001
-              ? 'Figma не отвечает. Перезапусти плагин.'
-              : p === panel
-                ? 'Панель отключилась. Получи новый код в Figma.'
-                : 'Камера отключена. Подключись заново.'
-          log(reason)
-          clear(reason)
+          if (p === panel && status === 4001) return clear('Figma не отвечает. Перезапусти плагин.')
+          if (status === 4002)
+            return clear(
+              p === panel
+                ? 'Панель потеряла связь с сервисом. Подключись заново.'
+                : 'Страница камеры потеряла связь с сервисом. Подключись заново.',
+            )
+          if (p === camera && status === 4003) return clear('Распознавание остановилось. Перезапусти камеру.')
+          clear(
+            p === panel
+              ? 'Панель отключилась. Получи новый код в Figma.'
+              : 'Камера отключена. Подключись заново.',
+          )
         }
       })
       ws.on('message', (raw, binary) => {
@@ -158,7 +179,7 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
             return finish(p, 'Неверный код. Введи код из плагина ещё раз.')
           }
           camera = p
-          panel.last = now()
+          panel.last = lastProbe = now()
           code = ''
           send(panel, { type: 'paired' })
           log('Камера подключена. Калибровка')

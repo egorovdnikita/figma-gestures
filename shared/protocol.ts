@@ -89,7 +89,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'camera':
     case 'plugin':
       return (
-        plain('paired', 'pong') ||
+        plain('paired', 'pong', 'probe') ||
         (b.type === 'error' &&
           exact(b, 'type message') &&
           typeof b.message === 'string' &&

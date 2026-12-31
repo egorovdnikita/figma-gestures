@@ -83,18 +83,20 @@ function connect(pairCode: string) {
   let worker: Worker | undefined
   let stream: MediaStream | undefined
   let heartbeat = performance.now()
+  let lastProbe = -Infinity
   let pump: ReturnType<typeof framePump> | undefined
   let lastFrame = Infinity
   let loading = Infinity
 
-  function stop(error?: string) {
+  function stop(error?: string, status?: number) {
     if (stopped) return
     stopped = true
     clearInterval(timer)
     pump?.stop()
     worker?.terminate()
     stream?.getTracks().forEach((track) => track.stop())
-    socket.close()
+    if (status && socket.readyState === WebSocket.OPEN) socket.close(status)
+    else socket.close()
     video.srcObject = null
     draw([])
     placeholder.hidden = guide.hidden = false
@@ -168,6 +170,8 @@ function connect(pairCode: string) {
     worker.onerror = () => stop(missing)
     worker.onmessage = ({ data }: MessageEvent<Result>) => {
       if (stopped) return
+      // Если связь исчезла, приторможенный таймер не должен продлевать съёмку.
+      if (performance.now() - heartbeat >= 4000) return stop(broken, 4002)
       if (data.type === 'loaded') {
         loading = Infinity
         return void startVideo()
@@ -206,19 +210,24 @@ function connect(pairCode: string) {
     }
   }
 
-  const timer = window.setInterval(() => {
+  function check(probe = false) {
+    if (stopped) return
     const now = performance.now()
-    if (now - heartbeat > 4000) return stop(broken)
+    if (now - heartbeat >= 4000) return stop(broken, 4002)
     if (now - loading > 12000) return stop(missing)
-    if (now - lastFrame > 4000) return stop(unavailable)
+    if (now - lastFrame > 4000) return stop(unavailable, 4003)
+    if (probe) lastProbe = now
+    else if (now - lastProbe < 1000) return
     if (paired) send({ type: 'ping' })
-  }, 1000)
+  }
+  const timer = window.setInterval(check, 1000)
   socket.onopen = () => send({ type: 'pair', code: pairCode })
   socket.onmessage = ({ data }) => {
     if (stopped) return
     const message = receive(data)
     if (!message) return stop(broken)
     if (message.type === 'error') return stop(message.message)
+    if (message.type === 'probe' && paired) return check(true)
     if (message.type === 'paired' && !paired) begin()
     else if (message.type !== 'pong' || !paired) return stop(broken)
     heartbeat = performance.now()

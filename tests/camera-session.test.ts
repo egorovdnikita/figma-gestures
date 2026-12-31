@@ -175,4 +175,37 @@ test('Страница включает только видео после со�
     assert.equal(get('video').srcObject, null)
     assert.equal(released, i + 2)
   }
+  await t.test(
+    'Фоновая вкладка без setInterval отвечает мосту и отпускает камеру при исчезновении ответов',
+    async () => {
+      const socket = authorize()
+      approve()
+      await tick()
+      const frame = () =>
+        Vision.latest.deliver({
+          type: 'result',
+          stage: 5,
+          progress: 1,
+          time: Date.now(),
+          hands: [],
+          points: [],
+        })
+      frame()
+      for (let i = 0; i < 60; i++) {
+        clock += 1000
+        frame()
+        socket.deliver({ type: 'probe' })
+        assert.equal(socket.sent.at(-1)?.type, 'ping')
+        socket.deliver({ type: 'pong' })
+        assert.equal(socket.readyState, 1)
+      }
+      assert.equal(socket.sent.filter((m) => m.type === 'ping').length, 60)
+      clock += 4000
+      frame()
+      assert.equal(socket.readyState, 3)
+      assert.ok(Vision.latest.stopped)
+      assert.equal(get('video').srcObject, null)
+      assert.equal(released, 5)
+    },
+  )
 })

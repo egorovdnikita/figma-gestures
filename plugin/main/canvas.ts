@@ -99,12 +99,15 @@ export class Canvas {
   private lock = ''
   private pointed?: { id: number; time: number; candidate?: SceneNode }
   private previousZoom = 0
+  private lastOpen = 0
+  private interrupted = false
   private pinched = false
   map?: State['map']
   hint = ''
   progress = 0
   reset() {
     this.start = undefined
+    this.interrupted = false
     this.lock = ''
     this.pointed = undefined
     this.map = undefined
@@ -118,16 +121,32 @@ export class Canvas {
   }
   browse({ time, hands }: Frame, view: ViewportAPI) {
     const id = hands.map((h) => h.id).join()
+    const same = this.lock === id && this.previousZoom === view.zoom
     if (!id || hands.some((h) => h.pose !== 'open')) {
+      if (
+        same &&
+        time - this.lastOpen <= 180 &&
+        hands.every((h) => h.pose === 'open' || h.pose === 'other')
+      ) {
+        this.interrupted = true
+        return
+      }
       this.reset()
       return
     }
-    if (this.lock !== id || this.previousZoom !== view.zoom) {
+    if (!same || (this.interrupted && time - this.lastOpen > 180)) {
       this.reset()
       this.lock = id
       this.since = time
       this.previousZoom = view.zoom
     }
+    if (this.interrupted) {
+      // Не переносим на холст движение, которое камера не распознала.
+      this.interrupted = false
+      this.since += time - this.lastOpen
+      if (this.start) this.start = { hands, bounds: { ...view.bounds }, zoom: view.zoom }
+    }
+    this.lastOpen = time
     if (!this.start) {
       this.progress = Math.min(1, (time - this.since) / 300)
       if (this.progress < 1) return
