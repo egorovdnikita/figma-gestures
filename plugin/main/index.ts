@@ -1,0 +1,341 @@
+import { HTTP_URL, receiver, encode } from '../../shared/protocol'
+import type { State, Command, Frame, Mode } from '../../shared/types'
+import { Gesture, prompts } from '../../shared/gesture'
+import { inspect, apply, capture, preview, isCurrent, type Snapshot } from './document'
+import { Canvas } from './canvas'
+
+figma.showUI(__html__, { width: 328, height: 480, themeColors: true })
+const read = receiver('main'),
+  gesture = new Gesture(),
+  canvas = new Canvas()
+const state: State = {
+  type: 'state',
+  active: false,
+  ready: false,
+  tracking: false,
+  mode: 'gap',
+  step: 4,
+  axis: 'all',
+  target: inspect('gap', 'all'),
+  progress: 0,
+  hint: '',
+}
+const names: Record<Mode, string> = {
+  gap: 'Интервал',
+  radius: 'Радиус',
+  padding: 'Отступы',
+  copy: 'Копия создана',
+  move: 'Положение',
+  rotate: 'Поворот',
+  size: 'Размер',
+  browse: 'Обзор',
+  select: 'Выбор',
+}
+let snap: Snapshot | undefined,
+  seq = 0,
+  last = 0,
+  busy = false,
+  zoom = 0,
+  started = 0,
+  noticeUntil = 0
+let session: 'offline' | 'waiting' | 'paired' | 'ready' = 'offline'
+let fatal = false,
+  uiLoaded = false
+const isCanvas = () => state.mode === 'browse' || state.mode === 'select'
+function notice(message?: string, ms = 3000) {
+  state.notice = message
+  noticeUntil = Date.now() + ms
+}
+function clear(wait = false) {
+  gesture.reset(wait)
+  canvas.reset()
+  snap = undefined
+  state.tx = undefined
+  state.preview = undefined
+}
+function render() {
+  if (!uiLoaded) return
+  if (state.mode === 'select') canvas.sync()
+  state.map = state.mode === 'select' ? canvas.map : undefined
+  state.hint = (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
+  state.progress = isCanvas() ? canvas.progress : gesture.progress
+  figma.ui.postMessage(encode(++seq, state))
+}
+function stop() {
+  clear()
+  state.active = false
+  state.tracking = false
+  state.frameTime = undefined
+  last = 0
+}
+function refresh() {
+  state.target = inspect(state.mode, state.axis)
+  if (state.target.reason && state.active) stop()
+}
+function interrupt(message?: string) {
+  const hadDraft = !!snap
+  clear()
+  refresh()
+  if (!fatal) notice(hadDraft ? message : undefined)
+  render()
+}
+function fail(e: unknown) {
+  stop()
+  fatal ||= !!(e as { fatal?: boolean })?.fatal
+  notice(e instanceof Error ? e.message : 'Операция недоступна. Проверь выделение', fatal ? Infinity : 4500)
+  if (fatal) {
+    figma.notify(state.notice!, { error: true, timeout: 12000 })
+    figma.closePlugin(state.notice)
+    return
+  }
+  render()
+}
+function lose() {
+  gesture.lost()
+  canvas.reset()
+  state.tracking = false
+  state.tx = undefined
+}
+function expire() {
+  if (last && Date.now() - last > 500) {
+    const hadDraft = !!snap
+    lose()
+    clear()
+    last = 0
+    if (hadDraft) notice('Рука потеряна. Повтори жест')
+    return true
+  }
+  return false
+}
+function frame(m: Frame) {
+  const age = Date.now() - m.time
+  if (!state.active || busy || age > 250 || age < -50 || m.time < started || m.time <= (state.frameTime || 0))
+    return
+  if (state.frameTime && m.time - state.frameTime > 200) lose()
+  expire()
+  state.frameTime = m.time
+  if (!m.hands.length) {
+    lose()
+    return
+  }
+  if (snap && zoom !== figma.viewport.zoom) {
+    interrupt('Масштаб изменился. Повтори жест')
+    return
+  }
+  state.tracking = true
+  if (isCanvas()) {
+    if (state.mode === 'browse') {
+      canvas.browse(m, figma.viewport)
+      state.target.value = Math.round(figma.viewport.zoom * 100) + '%'
+    } else canvas.select(m)
+    last = m.time
+    return
+  }
+  const b = figma.viewport.bounds
+  const kind = gesture.update(m, state.mode, state.step, b.width, b.height, snap?.target.box.width)
+  if (kind === 'lost') {
+    lose()
+    return
+  }
+  last = m.time
+  if (kind === 'cancel' || kind === 'abandon') {
+    clear(kind === 'cancel')
+    notice(kind === 'cancel' ? 'Изменение отменено' : undefined)
+    return
+  }
+  if (kind === 'capture') {
+    snap = capture(state.mode, state.axis)
+    state.target = snap.target
+    zoom = figma.viewport.zoom
+    notice()
+  }
+  if (snap && (kind === 'preview' || kind === 'capture')) {
+    const next = preview(snap, gesture.change)
+    state.preview = next
+    if (gesture.phase === 'review') {
+      if (next.changed) state.tx = snap.tx
+      else {
+        clear(true)
+        notice('Значение не изменилось. Повтори жест')
+      }
+    }
+  }
+  // События Plugin API не сообщают, какой файл Desktop сейчас на переднем плане.
+  // Жест фиксирует намерение, а право на запись даёт действие в исходном iframe.
+  if (kind === 'confirm') void confirm(snap?.tx, false)
+}
+async function confirm(tx: number | undefined, local: boolean) {
+  if (
+    !snap ||
+    tx === undefined ||
+    tx !== state.tx ||
+    !state.preview?.changed ||
+    busy ||
+    !state.active ||
+    !state.ready ||
+    !state.tracking ||
+    Date.now() - last > 500 ||
+    gesture.phase !== 'review'
+  )
+    return
+  if (!local) {
+    gesture.hint = 'Жест принят. Нажми «Применить» в этом файле'
+    return
+  }
+  const current = snap
+  busy = true
+  state.tx = undefined
+  render()
+  try {
+    await apply(
+      current,
+      { ...gesture.change },
+      () =>
+        snap === current &&
+        state.active &&
+        state.tracking &&
+        Date.now() - last <= 500 &&
+        figma.viewport.zoom === zoom,
+    )
+    clear(true)
+    refresh()
+    canvas.invalidate()
+    notice(
+      names[current.mode] +
+        (current.mode === 'copy' ? '' : ' ' + (state.target.value ?? '')) +
+        ' · Отменить в Figma ⌘Z',
+    )
+  } finally {
+    busy = false
+  }
+}
+async function handle(m: Command) {
+  if (fatal) return
+  uiLoaded = true
+  switch (m.type) {
+    case 'connect':
+    case 'disconnect':
+      session = m.type === 'connect' ? 'waiting' : 'offline'
+      state.ready = false
+      stop()
+      notice()
+      break
+    case 'paired':
+      if (session === 'waiting') session = 'paired'
+      break
+    case 'ready':
+      if (session !== 'paired') return
+      session = 'ready'
+      stop()
+      state.ready = true
+      refresh()
+      break
+    case 'open':
+      if (session === 'waiting') figma.openExternal(HTTP_URL)
+      return
+    case 'compact':
+      figma.ui.resize(328, m.compact ? 128 : 480)
+      return
+    case 'mode':
+      clear()
+      notice()
+      state.mode = m.mode
+      state.axis = m.axis
+      state.step = m.step
+      started = Date.now()
+      refresh()
+      break
+    case 'start':
+      if (!state.ready || busy || state.active) return
+      refresh()
+      if (!state.target.reason) {
+        state.active = true
+        started = Date.now()
+        state.frameTime = undefined
+        notice()
+      }
+      break
+    case 'pause':
+      stop()
+      notice()
+      break
+    case 'cancel':
+      clear(true)
+      notice('Изменение отменено')
+      break
+    case 'parent':
+      if (state.mode === 'select') canvas.parent()
+      break
+    case 'apply':
+      await confirm(m.tx, true)
+      break
+    case 'frame':
+      if (!state.active || busy) return
+      frame(m)
+      break
+  }
+  render()
+}
+figma.ui.onmessage = (raw) => {
+  const msg = read(raw)
+  if (msg) void handle(msg).catch(fail)
+  else {
+    stop()
+    notice('Ошибка сообщения. Перезапусти плагин')
+    render()
+  }
+}
+function changed() {
+  canvas.invalidate()
+  if (busy) return
+  if (snap && !isCurrent(snap)) {
+    interrupt('Объект изменился. Начни жест заново')
+    return
+  }
+  refresh()
+  render()
+}
+let page = figma.currentPage
+page.on('nodechange', changed)
+figma.on('selectionchange', () => {
+  if (!busy) {
+    if (gesture.phase === 'wait' && !snap) {
+      refresh()
+      render()
+      return
+    }
+    interrupt('Выделение изменилось. Начни жест заново')
+  }
+})
+figma.on('currentpagechange', () => {
+  page.off('nodechange', changed)
+  page = figma.currentPage
+  page.on('nodechange', changed)
+  stop()
+  canvas.invalidate()
+  refresh()
+  notice('Страница изменена. Нажми «Начать»')
+  render()
+})
+const timer = setInterval(() => {
+  try {
+    if (state.notice && Date.now() > noticeUntil) {
+      notice()
+      render()
+    }
+    if (!state.active || busy) return
+    if (expire()) render()
+    if (snap && zoom !== figma.viewport.zoom) interrupt('Масштаб изменился. Повтори жест')
+    if (state.mode === 'select' && canvas.map) {
+      const b = figma.viewport.bounds,
+        a = canvas.map.bounds
+      if (a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height) render()
+    }
+  } catch (e) {
+    fail(e)
+  }
+}, 80)
+figma.on('close', () => {
+  clearInterval(timer)
+  stop()
+})

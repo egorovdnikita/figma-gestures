@@ -1,0 +1,512 @@
+import type { Axis, Box, Change, Mode, Preview, Target } from '../../shared/types'
+import { addDelta, basis, centered, identity, localVector, proportionalLimits, wrap } from './geometry.ts'
+
+type Editable = FrameNode | RectangleNode
+const VARIABLE = 'Значение связано с переменной. Измени его в Figma'
+const CHANGED = 'Объект изменился. Начни жест заново'
+const MISMATCH = 'Figma не приняла значение. Изменения отменены'
+const corners = ['topLeftRadius', 'topRightRadius', 'bottomRightRadius', 'bottomLeftRadius'] as const
+const padding = {
+  all: ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'],
+  horizontal: ['paddingLeft', 'paddingRight'],
+  vertical: ['paddingTop', 'paddingBottom'],
+} as const
+type Parameter = (typeof corners)[number] | (typeof padding.all)[number] | 'itemSpacing'
+
+function checkAccess(node: SceneNode) {
+  let parent: BaseNode | null = node
+  while (parent && parent.type !== 'PAGE') {
+    if (
+      parent.removed ||
+      ('visible' in parent && !parent.visible) ||
+      ('opacity' in parent && parent.opacity === 0)
+    )
+      return 'Слой скрыт или удалён'
+    if (parent.type === 'SECTION' && parent.sectionContentsHidden) return 'Содержимое секции скрыто'
+    if ('locked' in parent && parent.locked) return 'Слой или его родитель заблокирован'
+    if (parent.type === 'INSTANCE' || parent.type === 'COMPONENT' || parent.type === 'COMPONENT_SET')
+      return 'Выбери слой вне компонента или экземпляра'
+    parent = parent.parent
+  }
+  if (parent?.id !== figma.currentPage.id) return 'Выбери объект на текущей странице'
+}
+
+function editable(n: BaseNode): n is Editable {
+  return n.type === 'FRAME' || n.type === 'RECTANGLE'
+}
+
+export function eligible(node: SceneNode): node is Editable {
+  return editable(node) && !checkAccess(node)
+}
+
+function inFlow(child: SceneNode) {
+  return child.visible && !('layoutPositioning' in child && child.layoutPositioning === 'ABSOLUTE')
+}
+
+function parameters(mode: Mode, axis: Axis): readonly Parameter[] {
+  if (mode === 'radius') return corners
+  if (mode === 'padding') return padding[axis]
+  if (mode === 'gap') return ['itemSpacing']
+  return []
+}
+
+function read(node: Editable, field: Parameter) {
+  if (node.type === 'FRAME') return node[field]
+  if (field in node) return node[field as (typeof corners)[number]]
+  throw new Error(CHANGED)
+}
+
+function protectedFields(mode: Mode, axis: Axis): readonly string[] {
+  if (mode === 'size') return ['width', 'height', 'x', 'y']
+  if (mode === 'rotate') return ['rotation', 'x', 'y']
+  if (mode === 'move' || mode === 'copy') return ['x', 'y']
+  if (mode === 'radius') return ['cornerRadius', ...corners]
+  return parameters(mode, axis)
+}
+
+function checkOperation(n: Editable, mode: Mode, axis: Axis) {
+  // В некоторых версиях Plugin API координаты ещё не перечислены в VariableBindableNodeField.
+  const bound = n.boundVariables as Record<string, unknown> | undefined
+  if (protectedFields(mode, axis).some((key) => bound?.[key])) return VARIABLE
+  if (mode === 'gap' || mode === 'padding') {
+    if (n.type !== 'FRAME' || !['HORIZONTAL', 'VERTICAL'].includes(n.layoutMode))
+      return 'Выбери фрейм с горизонтальным или вертикальным Auto Layout'
+    if (n.layoutWrap === 'WRAP') return 'Перенос строк не поддерживается'
+    if (mode === 'gap') {
+      if (n.primaryAxisAlignItems === 'SPACE_BETWEEN') return 'Интервал задаёт Space between'
+      if (n.itemSpacing < 0) return 'Отрицательный интервал не поддерживается'
+      let count = 0
+      for (const child of n.children) {
+        if (inFlow(child) && ++count === 2) return
+      }
+      return 'В Auto Layout нужны два видимых элемента в потоке'
+    }
+    return
+  }
+  if (mode === 'radius') {
+    if (corners.some((k) => n[k] > Math.min(n.width, n.height) / 2))
+      return 'Радиус больше половины короткой стороны. Уменьши его в Figma'
+    return
+  }
+  const parent = n.parent
+  if (!parent || !['PAGE', 'FRAME', 'GROUP', 'SECTION'].includes(parent.type))
+    return 'Выбери свободно расположенный объект'
+  if (parent.type === 'FRAME' && parent.layoutMode !== 'NONE' && n.layoutPositioning !== 'ABSOLUTE')
+    return 'Положением управляет Auto Layout родителя'
+  if (mode === 'size') {
+    if (n.layoutSizingHorizontal !== 'FIXED' || n.layoutSizingVertical !== 'FIXED')
+      return 'Для размера нужны две фиксированные оси'
+    const { min, max } = proportionalLimits(n)
+    if (!Number.isFinite(min) || min > 1 || max < 1 || min > max || (min === 1 && max === 1))
+      return 'Размер ограничен значениями Min / Max'
+  }
+}
+
+const boxOf = (n: SceneNode): Box => ({
+  x: n.x,
+  y: n.y,
+  width: n.width,
+  height: n.height,
+  angle: 'rotation' in n ? -n.rotation : 0,
+})
+const fmt = (x: number) => String(Number(x.toFixed(4)))
+const list = (values: number[]) =>
+  values.every((v) => v === values[0]) ? fmt(values[0]) : values.map(fmt).join(' ')
+const size = (b: Box) => fmt(b.width) + '×' + fmt(b.height)
+
+function label(n: Editable, mode: Mode, axis: Axis) {
+  if (mode === 'move') return 'X ' + fmt(n.x) + ' · Y ' + fmt(n.y) + ' px'
+  if (mode === 'size') return size(n) + ' px'
+  if (mode === 'rotate') return fmt(n.rotation) + '°'
+  if (mode === 'copy') return 'Справа · 16 px'
+  return list(parameters(mode, axis).map((k) => read(n, k))) + ' px'
+}
+
+export function inspect(mode: Mode, axis: Axis): Target {
+  const selection = figma.currentPage.selection
+  const node = selection[0]
+  const canvas = mode === 'browse' || mode === 'select'
+  const reason = selection.length > 1 ? 'Оставь один объект' : 'Выбери объект или включи навигацию'
+  if (!node || selection.length !== 1) return { name: '', type: '', reason: canvas ? undefined : reason }
+  return describe(node, mode, axis)
+}
+
+function describe(node: SceneNode, mode: Mode, axis: Axis): Target {
+  const target: Target = { name: node.name, type: node.type, locked: node.locked, box: boxOf(node) }
+  if (mode === 'browse' || mode === 'select') return target
+  const access = checkAccess(node)
+  if (access || !editable(node)) {
+    target.reason = access || 'Выбери фрейм или прямоугольник'
+    target.locked ||= !!access?.includes('заблокирован')
+    return target
+  }
+  target.reason = checkOperation(node, mode, axis)
+  target.radii = corners.map((key) => node[key])
+  if (!target.reason) target.value = label(node, mode, axis)
+  if (node.type === 'FRAME') {
+    target.vertical = node.layoutMode === 'VERTICAL'
+    target.children = []
+    for (const child of node.children) {
+      if (mode === 'gap' || mode === 'padding' ? inFlow(child) : child.visible)
+        target.children.push(boxOf(child))
+      if (target.children.length === 24) break
+    }
+  }
+  return target
+}
+
+// Преобразование у дочернего слоя задано относительно ближайшего контейнера.
+// Группа и BooleanOperation не являются такими контейнерами в Plugin API.
+function parentTransform(n: Editable) {
+  let parent = n.parent
+  while (parent?.type === 'GROUP' || parent?.type === 'BOOLEAN_OPERATION') parent = parent.parent
+  return parent && 'absoluteTransform' in parent ? parent.absoluteTransform : identity
+}
+
+function policy(node: Editable) {
+  return JSON.stringify([
+    node.constraints,
+    node.boundVariables,
+    node.layoutPositioning,
+    node.layoutSizingHorizontal,
+    node.layoutSizingVertical,
+    node.minWidth,
+    node.minHeight,
+    node.maxWidth,
+    node.maxHeight,
+    node.type === 'FRAME' && [
+      node.layoutMode,
+      node.primaryAxisAlignItems,
+      node.counterAxisAlignItems,
+      node.layoutWrap,
+    ],
+  ])
+}
+
+let serial = 0
+export interface Snapshot {
+  tx: number
+  page: string
+  id: string
+  parent: string
+  mode: Mode
+  axis: Axis
+  target: Target & { box: Box }
+  signature: string
+  matrix: Transform
+  container: Transform
+  values: number[]
+  limits: { min: number; max: number }
+  hugX: boolean
+  hugY: boolean
+  participants: number
+}
+
+function snapshot(mode: Mode, axis: Axis, tx: number, resolved?: Editable): Snapshot {
+  const target = resolved ? describe(resolved, mode, axis) : inspect(mode, axis)
+  if (target.reason) throw new Error(target.reason)
+  const page = figma.currentPage
+  const node = resolved ?? page.selection[0]
+  if (mode === 'browse' || mode === 'select' || !node || !editable(node) || !node.parent || !target.box)
+    throw new Error(CHANGED)
+  const matrix = node.relativeTransform || basis(target.box)
+  const container = parentTransform(node)
+  const values = parameters(mode, axis).map((key) => read(node, key))
+  const children = node.type === 'FRAME' ? node.children : []
+  const signature = JSON.stringify([
+    target,
+    matrix,
+    container,
+    policy(node),
+    values,
+    node.parent.type === 'FRAME' && node.parent.layoutMode,
+    node.type === 'FRAME' && [node.itemSpacing, ...padding.all.map((key) => node[key])],
+    children.map((c) => [c.id, c.visible, inFlow(c), boxOf(c), 'constraints' in c && c.constraints]),
+  ])
+  return {
+    tx,
+    page: page.id,
+    id: node.id,
+    parent: node.parent.id,
+    mode,
+    axis,
+    target: { ...target, box: target.box },
+    matrix,
+    container,
+    values,
+    signature,
+    limits: proportionalLimits(node),
+    hugX: node.layoutSizingHorizontal === 'HUG',
+    hugY: node.layoutSizingVertical === 'HUG',
+    participants: children.filter(inFlow).length,
+  }
+}
+
+export function capture(mode: Mode, axis: Axis) {
+  return snapshot(mode, axis, ++serial)
+}
+
+function verify(s: Snapshot, resolved?: Editable) {
+  const page = figma.currentPage
+  if (
+    page.id !== s.page ||
+    page.selection.length !== 1 ||
+    page.selection[0]?.id !== s.id ||
+    page.selection[0]?.parent?.id !== s.parent ||
+    snapshot(s.mode, s.axis, s.tx, resolved).signature !== s.signature
+  )
+    throw new Error(CHANGED)
+}
+
+export function isCurrent(s: Snapshot) {
+  try {
+    verify(s)
+    return true
+  } catch {
+    return false
+  }
+}
+
+type Plan = { preview: Preview; values?: number[]; transform?: Transform }
+
+function propose(s: Snapshot, change: Change): Plan {
+  if (!Object.values(change).every(Number.isFinite)) throw new Error('Недопустимое значение. Повтори жест')
+  const { mode, matrix, target } = s
+  const { box: old, vertical, children } = target
+  const box = { ...old }
+  const result: Preview = { changed: true, value: '', box, children, radii: target.radii }
+  const plan: Plan = { preview: result }
+  if (mode === 'move') {
+    const v = localVector(s.container, change.dx, change.dy)
+    box.x += v.x
+    box.y += v.y
+    const signed = (n: number) => (n > 0 ? '+' : '') + fmt(n)
+    result.value = 'ΔX ' + signed(v.x) + ' · ΔY ' + signed(v.y) + ' px'
+    result.changed = box.x !== old.x || box.y !== old.y
+  } else if (mode === 'size' || mode === 'rotate') {
+    const angle = mode === 'rotate' ? wrap(change.angle) : 0
+    const factor = mode === 'size' ? Math.min(s.limits.max, Math.max(s.limits.min, change.factor)) : 1
+    box.angle = wrap((old.angle ?? 0) - angle)
+    box.width = old.width * factor
+    box.height = old.height * factor
+    const transform = centered(matrix, old, box.width, box.height, angle)
+    box.x = transform[0][2]
+    box.y = transform[1][2]
+    if (mode === 'rotate') plan.transform = transform
+    result.value =
+      mode === 'rotate'
+        ? fmt(-(old.angle ?? 0)) + '° → ' + fmt(-box.angle) + '°'
+        : size(old) + ' → ' + size(box) + ' px'
+    result.changed = factor !== 1 || angle !== 0
+  } else if (mode === 'copy') {
+    // Копия сдвигается на ширину проекции границ повёрнутого оригинала.
+    box.x += Math.abs(matrix[0][0] * old.width) + Math.abs(matrix[0][1] * old.height) + 16
+    result.value = '1 → 2 · 16 px'
+  } else {
+    const upper = mode === 'radius' ? Math.min(old.width, old.height) / 2 : Infinity
+    const values = addDelta(s.values, change.delta, upper)
+    const delta = values[0] - s.values[0]
+    result.changed = delta !== 0
+    plan.values = values
+    result.value = list(s.values) + ' → ' + list(values) + ' px'
+    if (mode === 'radius') result.radii = values
+    if (mode === 'padding' || mode === 'gap') {
+      const gap = mode === 'gap'
+      const horizontal = gap ? !vertical : s.axis !== 'vertical'
+      const alongY = gap ? vertical : s.axis !== 'horizontal'
+      const span = delta * (gap ? s.participants - 1 : 2)
+      if (s.hugX && horizontal) box.width += span
+      if (s.hugY && alongY) box.height += span
+      result.children = children?.map((child, i) => ({
+        ...child,
+        x: child.x + (horizontal ? delta * (gap ? i : 1) : 0),
+        y: child.y + (alongY ? delta * (gap ? i : 1) : 0),
+      }))
+    }
+  }
+  const numeric = [box.x, box.y, box.width, box.height, box.angle ?? 0, ...(plan.values ?? [])]
+  if (!numeric.every(Number.isFinite) || (mode === 'size' && (box.width < 1 - 1e-8 || box.height < 1 - 1e-8)))
+    throw new Error('Недопустимое значение. Повтори жест')
+  return plan
+}
+
+export function preview(s: Snapshot, change: Change) {
+  return propose(s, change).preview
+}
+
+// Числа, прочитанные из редактора, могут быть представлены как float32.
+function same(a: number[], b: number[]) {
+  return (
+    a.length === b.length &&
+    a.every((v, i) => v === b[i] || v === Math.fround(b[i]) || Math.abs(v - b[i]) < 1e-6)
+  )
+}
+
+interface Write {
+  fields: string[]
+  next: number[]
+  get: () => number[]
+  set: (values: number[]) => void
+}
+
+function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
+  const edits: Write[] = []
+  const box = plan.preview.box!
+  if (plan.values) {
+    const values = plan.values
+    parameters(s.mode, s.axis).forEach((key, i) => {
+      edits.push({
+        fields: [key],
+        next: [values[i]],
+        get: () => [read(node, key)],
+        set: ([v]) => {
+          if (node.type === 'FRAME') node[key] = v
+          else node[key as (typeof corners)[number]] = v
+        },
+      })
+    })
+  } else if (plan.transform) {
+    edits.push({
+      fields: ['m00', 'm01', 'X', 'm10', 'm11', 'Y'],
+      next: plan.transform.flat(),
+      get: () => node.relativeTransform.flat(),
+      set: ([a, b, x, c, d, y]) => {
+        node.relativeTransform = [
+          [a, b, x],
+          [c, d, y],
+        ]
+      },
+    })
+  } else {
+    if (s.mode === 'size')
+      edits.push({
+        fields: ['width', 'height'],
+        next: [box.width, box.height],
+        get: () => [node.width, node.height],
+        set: ([w, h]) => node.resize(w, h),
+      })
+    for (const field of ['x', 'y'] as const)
+      edits.push({
+        fields: [field],
+        next: [box[field]],
+        get: () => [node[field]],
+        set: ([v]) => {
+          node[field] = v
+        },
+      })
+  }
+  return edits
+}
+
+function fatal(details: string[]) {
+  return Object.assign(new Error('Сеанс остановлен. Не восстановлено: ' + details.join(', ')), {
+    fatal: true,
+  })
+}
+
+function copy(node: Editable, s: Snapshot, plan: Plan) {
+  const parent = node.parent!
+  const names = new Set(parent.children.map((child) => child.name))
+  const base =
+    (/^[a-z][a-z0-9 _-]*$/i.test(node.name) ? node.name : node.type === 'FRAME' ? 'Frame' : 'Rectangle') +
+    ' Copy'
+  let name = base
+  for (let i = 2; names.has(name); i++) name = base + ' ' + i
+  const originalPolicy = policy(node)
+  const duplicate = node.clone()
+  try {
+    if (duplicate.parent?.id !== s.parent)
+      parent.insertChild(parent.children.findIndex((c) => c.id === node.id) + 1, duplicate)
+    if (duplicate.parent?.id !== s.parent || policy(duplicate) !== originalPolicy) throw new Error(MISMATCH)
+    duplicate.name = name
+    const { x, y, width, height } = plan.preview.box!
+    duplicate.x = x
+    duplicate.y = y
+    if (
+      !same(
+        [duplicate.x, duplicate.y, duplicate.width, duplicate.height, duplicate.rotation],
+        [x, y, width, height, node.rotation],
+      ) ||
+      duplicate.name !== name ||
+      policy(duplicate) !== originalPolicy
+    )
+      throw new Error(MISMATCH)
+    verify(s)
+    figma.currentPage.selection = [duplicate]
+    if (figma.currentPage.selection[0]?.id !== duplicate.id) throw new Error(MISMATCH)
+    figma.commitUndo()
+  } catch (error) {
+    try {
+      if (!duplicate.removed) duplicate.remove()
+    } catch {
+      /* проверим факт удаления */
+    }
+    const residual: string[] = []
+    if (!duplicate.removed) residual.push('осталась созданная копия')
+    if (figma.currentPage.selection[0]?.id !== s.id) {
+      try {
+        figma.currentPage.selection = [node]
+      } catch {
+        /* проверим выделение ниже */
+      }
+      if (figma.currentPage.selection[0]?.id !== s.id) residual.push('выделение')
+    }
+    if (residual.length) throw fatal(residual)
+    throw error
+  }
+}
+
+export async function apply(s: Snapshot, change: Change, stillValid: () => boolean) {
+  if (s.tx !== serial) throw new Error('Операция устарела')
+  const token = ++serial
+  const plan = propose(s, change)
+  if (!plan.preview.changed) return
+  const node = await figma.getNodeByIdAsync(s.id)
+  if (
+    !stillValid() ||
+    token !== serial ||
+    !node ||
+    node.removed ||
+    !editable(node) ||
+    node.parent?.id !== s.parent
+  )
+    throw new Error(CHANGED)
+  verify(s, node)
+  if (s.mode === 'copy') return copy(node, s, plan)
+
+  // План полностью подготовлен до первой записи. Вплоть до commitUndo нет await.
+  const guard = policy(node)
+  const edits = writes(node, s, plan).map((write) => ({ ...write, before: write.get() }))
+  if (edits.some((e) => !e.next.every(Number.isFinite) || !e.before.every(Number.isFinite)))
+    throw new Error(CHANGED)
+  if (edits.every((e) => same(e.before, e.next))) return
+  try {
+    for (const edit of edits) if (!same(edit.get(), edit.next)) edit.set(edit.next)
+    if (edits.some((e) => !same(e.get(), e.next)) || guard !== policy(node)) throw new Error(MISMATCH)
+    figma.commitUndo()
+  } catch (error) {
+    // Для resize сначала возвращаем размеры, затем координаты. Проверяем и setter,
+    // бросивший исключение после записи, и автоматические коррекции Figma.
+    for (const edit of edits) {
+      try {
+        if (!same(edit.get(), edit.before)) edit.set(edit.before)
+      } catch {
+        /* результат ниже */
+      }
+    }
+    const residual: string[] = []
+    for (const edit of edits) {
+      try {
+        edit.get().forEach((v, i) => {
+          if (!same([v], [edit.before[i]]))
+            residual.push(edit.fields[i] + ' ' + fmt(edit.before[i]) + ' → ' + fmt(v))
+        })
+      } catch {
+        residual.push(edit.fields.join(', ') + ' не удалось проверить')
+      }
+    }
+    if (guard !== policy(node)) residual.push('режим размера, ограничения или привязки')
+    if (residual.length) throw fatal(residual)
+    throw error
+  }
+}

@@ -1,0 +1,245 @@
+import test from 'node:test'
+import { framePump } from '../controller/frames'
+import assert from 'node:assert/strict'
+import { Calibration, Tracker, type Detection, type Observed } from '../controller/tracking'
+
+function hand(side = 'Right'): Detection {
+  // Координаты синтетической кисти заданы в пикселях кадра 1280×720.
+  const points = [
+    [620, 540],
+    [650, 490],
+    [700, 475],
+    [725, 438],
+    [755, 405],
+    [680, 415],
+    [680, 352],
+    [680, 319],
+    [680, 290],
+    [640, 410],
+    [640, 343],
+    [640, 315],
+    [640, 280],
+    [600, 410],
+    [600, 350],
+    [600, 321],
+    [600, 292],
+    [560, 415],
+    [560, 362],
+    [560, 337],
+    [560, 303],
+  ].map(([x, y]) => ({ x: x / 1280, y: y / 720 }))
+  return { points, side, score: 0.98 }
+}
+const detect = (tracker: Tracker, detection: Detection, at = 0) =>
+  tracker.update([detection], 1280, 720, at)[0]
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`)
+
+test('Зеркало применяется один раз, измерения учитывают пропорции кадра и точку 12', () => {
+  const input = hand()
+  for (const tip of [16, 20]) input.points[tip].y = 460 / 720
+  const { hand: h, points } = detect(new Tracker(), input)
+  assert.equal(h.pose, 'two')
+  near(points[8].x, 1 - 680 / 1280)
+  near(points[8].y, 290 / 720)
+  near(h.spread, Math.hypot(40, 10) / 120)
+  near(h.angle, 0)
+})
+
+test('Сглаживание учитывает время. После потери нужен новый захват', () => {
+  const input = hand()
+  const tracker = new Tracker()
+  const first = detect(tracker, input)
+  input.points.forEach((p) => (p.x += 0.05))
+  const second = detect(tracker, input, 40)
+  near(second.hand.x, first.hand.x - 0.05 * (1 - Math.exp(-1)))
+  assert.equal(first.hand.id, second.hand.id)
+  input.score = 0.3
+  assert.deepEqual(tracker.update([input], 1280, 720, 80), [])
+  input.score = 0.9
+  const third = detect(tracker, input, 120)
+  assert.notEqual(third.hand.id, second.hand.id)
+  near(third.hand.x, first.hand.x - 0.05)
+  assert.notEqual(third.hand.id, detect(tracker, input, 750).hand.id)
+})
+
+test('Неоднозначная идентичность и частично обрезанная кисть не отправляются', () => {
+  const tracker = new Tracker()
+  const first = tracker.update([hand('Left'), hand()], 1280, 720, 0)
+  const second = tracker.update([hand(), hand('Left')], 1280, 720, 40)
+  assert.equal(first.length, 2)
+  assert.deepEqual(
+    first.map((o) => o.hand.id),
+    second.map((o) => o.hand.id),
+  )
+  assert.deepEqual(tracker.update([hand(), hand()], 1280, 720, 80), [])
+  const bad = hand()
+  bad.points[0].x = -0.1
+  assert.deepEqual(tracker.update([bad], 1280, 720, 100), [])
+})
+
+test('Калибровка требует непрерывного удержания и сбрасывается с сеансом', () => {
+  const sample: Observed = detect(new Tracker(), hand())
+  const calibration = new Calibration()
+  let time = 0
+  const hold = (frames: number) => {
+    for (let i = 0; i < frames; i++) calibration.update([sample], (time += 40))
+  }
+  hold(10)
+  calibration.update([], (time += 40))
+  hold(8)
+  assert.equal(calibration.stage, 0)
+  hold(8)
+  assert.equal(calibration.stage, 1)
+  sample.hand.pose = 'pinch'
+  sample.pinch = 0.12
+  hold(10)
+  sample.hand.pose = 'open'
+  sample.pinch = 0.82
+  hold(10)
+  sample.pair = true
+  sample.hand.spread = 0.25
+  hold(10)
+  sample.hand.spread = 0.6
+  hold(10)
+  assert.ok(calibration.ready)
+  assert.deepEqual(calibration.spreadRange, [0.25, 0.6])
+  assert.notDeepEqual(calibration.pinchRange, [0.25, 0.4])
+  assert.equal(new Calibration().spreadRange, null)
+})
+
+test('Три сеанса завершают чтение и освобождают кадры даже при поздней остановке', async () => {
+  let closed = 0,
+    processed = 0,
+    cancelled = 0
+  for (let run = 0; run < 3; run++) {
+    const input = new ReadableStream<{ close(): void }>({
+      start(source) {
+        source.enqueue({ close: () => closed++ })
+      },
+      cancel() {
+        cancelled++
+      },
+    })
+    const pump = framePump(
+      input,
+      () => processed++,
+      () => assert.fail('Обрыв потока'),
+    )
+    await pump.next()
+    const pending = pump.next()
+    pump.stop()
+    pump.stop()
+    await pending
+    await pump.next()
+  }
+  assert.deepEqual({ closed, processed, cancelled }, { closed: 3, processed: 3, cancelled: 3 })
+})
+
+test('Ошибка передачи кадра освобождает его и останавливает обработку', async () => {
+  let closed = 0,
+    failed = 0
+  const input = new ReadableStream<{ close(): void }>({
+    start(source) {
+      source.enqueue({ close: () => closed++ })
+    },
+  })
+  const pump = framePump(
+    input,
+    () => {
+      throw new Error()
+    },
+    () => {
+      failed++
+      pump.stop()
+    },
+  )
+  await pump.next()
+  await pump.next()
+  assert.deepEqual({ closed, failed }, { closed: 1, failed: 1 })
+})
+
+function fold(input: Detection, ...tips: number[]) {
+  for (const tip of tips) input.points[tip].y = 450 / 720
+}
+
+test('Кулак с перекрытием пальцев не становится щипком или поднятым большим пальцем', () => {
+  const input = hand()
+  fold(input, 8, 12, 16, 20)
+  input.points[4] = { ...input.points[8] }
+  assert.equal(detect(new Tracker(), input).hand.pose, 'fist')
+  input.points[4] = { x: 730 / 1280, y: 310 / 720 }
+  input.points[3] = { x: 725 / 1280, y: 365 / 720 }
+  assert.equal(detect(new Tracker(), input).hand.pose, 'thumb')
+  input.points[4].y = 430 / 720
+  input.points[4].x = 800 / 1280
+  assert.equal(detect(new Tracker(), input).hand.pose, 'other')
+})
+
+test('Щипок удерживается в зоне гистерезиса и отпускается выше 0,40', () => {
+  const input = hand()
+  fold(input, 12, 16, 20)
+  const tracker = new Tracker()
+  const when = (distance: number, time: number) => {
+    input.points[4] = { x: input.points[8].x + (distance * 120) / 1280, y: input.points[8].y }
+    return detect(tracker, input, time).hand.pose
+  }
+  assert.equal(when(0.3, 0), 'point')
+  assert.equal(when(0.2, 150), 'pinch')
+  assert.equal(when(0.34, 300), 'pinch')
+  assert.equal(when(0.47, 450), 'point')
+  assert.equal(when(0.3, 600), 'point')
+})
+
+test('Для выбора зеркальный кончик пальца покрывает весь viewport в активных 80% кадра', () => {
+  const input = hand()
+  fold(input, 12, 16, 20)
+  input.points[8] = { x: 0.25, y: 0.25 }
+  const h = detect(new Tracker(), input).hand
+  assert.equal(h.pose, 'point')
+  near(h.x, 0.8125)
+  near(h.y, 0.1875)
+  input.points[8] = { x: 0.95, y: 0.05 }
+  const edge = detect(new Tracker(), input).hand
+  near(edge.x, 0)
+  near(edge.y, 0)
+})
+
+test('Калибровка и Интервал от сырых точек кисти до замороженного шага и одного подтверждения', async () => {
+  const { Gesture } = await import('../shared/gesture')
+  const model = new Tracker()
+  const gesture = new Gesture()
+  const input = hand()
+  let time = 0
+  let confirmations = 0
+  function hold(frames: number, active = false) {
+    for (let i = 0; i < frames; i++) {
+      const { hand } = detect(model, input, (time += 40))
+      if (!active) continue
+      const result = gesture.update({ hands: [hand], time }, 'gap', 4, 1920, 1080)
+      if (result === 'confirm') confirmations++
+    }
+  }
+  hold(16)
+  const thumb = input.points[4]
+  input.points[4] = { ...input.points[8] }
+  hold(16)
+  input.points[4] = thumb
+  hold(16)
+  fold(input, 16, 20)
+  hold(16)
+  input.points[8].x += 44 / 1280
+  hold(16)
+  assert.ok(model.calibration.ready)
+  hold(10, true)
+  assert.equal(gesture.change.delta, 0)
+  input.points[8].x += 14.4 / 1280
+  hold(18, true)
+  assert.equal(gesture.phase, 'review')
+  assert.equal(gesture.change.delta, 4)
+  fold(input, 8, 12)
+  input.points[8].x = 680 / 1280
+  input.points[4] = { ...input.points[8] }
+  hold(80, true)
+  assert.equal(gesture.change.delta, 4)
+  assert.equal(confirmations, 1)
+})

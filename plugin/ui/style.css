@@ -1,0 +1,331 @@
+:root {
+  --bg: var(--figma-color-bg, #fff);
+  --secondary: var(--figma-color-bg-secondary, #f5f5f5);
+  --text: var(--figma-color-text, #1e1e1e);
+  --muted: var(--figma-color-text-secondary, #606060);
+  --border: var(--figma-color-border, #e5e5e5);
+  --accent: var(--figma-color-bg-brand, #0d86e8);
+  --hover: var(--figma-color-bg-hover, #ebebeb);
+  --pressed: var(--figma-color-bg-pressed, #ddd);
+  --focus: var(--figma-color-border-selected, var(--accent));
+  --ok: var(--figma-color-icon-success, #188643);
+  --warning: var(--figma-color-icon-warning, #bf6a08);
+  font:
+    12px/16px Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.figma-dark {
+  color-scheme: dark;
+  --bg: var(--figma-color-bg, #2c2c2c);
+  --secondary: var(--figma-color-bg-secondary, #383838);
+  --text: var(--figma-color-text, #fff);
+  --muted: var(--figma-color-text-secondary, #bdbdbd);
+  --border: var(--figma-color-border, #444);
+  --hover: var(--figma-color-bg-hover, #454545);
+  --pressed: var(--figma-color-bg-pressed, #505050);
+  --accent: var(--figma-color-bg-brand, #0c8ce9);
+  --ok: var(--figma-color-icon-success, #5de795);
+  --warning: var(--figma-color-icon-warning, #ffb340);
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  outline: none;
+  overflow: hidden;
+}
+header,
+main,
+footer {
+  padding: 12px;
+}
+header {
+  border-bottom: 1px solid var(--border);
+}
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+section {
+  flex: none;
+}
+footer {
+  border-top: 1px solid var(--border);
+  position: relative;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.stack,
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.controls {
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+span,
+p {
+  color: var(--muted);
+}
+strong {
+  font:
+    500 13px/20px Inter,
+    -apple-system,
+    sans-serif;
+}
+output {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+button,
+select,
+input {
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border: 0;
+  border-radius: 6px;
+  background: var(--secondary);
+  height: 32px;
+  padding-inline: 8px;
+}
+button {
+  white-space: nowrap;
+  font-weight: 500;
+}
+button,
+select {
+  cursor: pointer;
+}
+button:hover,
+select:hover {
+  background: var(--hover);
+}
+button:active,
+select:active {
+  background: var(--pressed);
+}
+:is(button, input, select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.primary {
+  background: var(--accent);
+  color: var(--figma-color-text-onbrand, #fff);
+}
+.primary:hover {
+  background: var(--figma-color-bg-brand-hover, #0075cc);
+}
+.primary:active {
+  background: var(--figma-color-bg-brand-pressed, #0061a9);
+}
+button:disabled,
+select:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
+  background: var(--secondary);
+}
+.icon {
+  width: 32px;
+  padding: 8px;
+}
+.icon:not(:hover),
+.icon:disabled {
+  background: transparent;
+}
+.icon:disabled {
+  opacity: 0.35;
+}
+svg:not(#diagram) {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: block;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+#status i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+#status[data-tone='on'] i {
+  background: var(--ok);
+}
+#status[data-tone='wait'] i {
+  background: var(--warning);
+}
+#target {
+  flex: 1;
+}
+#layerType {
+  flex: none;
+}
+#groups {
+  gap: 0;
+  border-radius: 6px;
+  background: var(--secondary);
+}
+#groups button {
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+}
+#groups button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+#groups button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 1px 2px #0001;
+}
+#groups button:active {
+  background: var(--pressed);
+}
+#mode {
+  flex: 1;
+}
+#step {
+  width: 104px;
+}
+#time {
+  font-variant-numeric: tabular-nums;
+}
+#code {
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+#diagram {
+  width: 100%;
+  height: 104px;
+  flex: none;
+}
+.pad #diagram {
+  height: 66px;
+}
+.readout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#order:empty,
+#value:empty,
+#hint:empty,
+.summary {
+  display: none;
+}
+#value.long {
+  font-size: 13px;
+  line-height: 20px;
+}
+#value.candidate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#hint {
+  color: var(--text);
+}
+footer button {
+  flex: 1;
+  padding-inline: 4px;
+}
+#progress {
+  position: absolute;
+  inset: -2px 12px auto;
+  height: 3px;
+  background: var(--secondary);
+}
+#progress div {
+  height: 100%;
+  transform-origin: left;
+  background: var(--accent);
+}
+
+.compact {
+  padding: 12px;
+  gap: 8px;
+}
+.compact header,
+.compact footer {
+  padding: 0;
+  border: 0;
+}
+.compact #compact svg {
+  transform: rotate(180deg);
+}
+.compact main {
+  display: none;
+}
+.compact .summary {
+  display: flex;
+  height: 24px;
+}
+.compact #summaryValue {
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact #tool {
+  flex: none;
+}
+.compact #progress {
+  inset: -6px 0 auto;
+}
+.compact #summaryValue.dense {
+  font-size: 11px;
+  line-height: 12px;
+  white-space: normal;
+  text-align: right;
+  overflow-wrap: anywhere;
+  max-height: 24px;
+}

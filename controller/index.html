@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Камера · Gesture Controls</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/hand.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Gesture Controls</h1>
+        <span id="status" role="status">Нет связи</span>
+      </header>
+      <section id="preview" aria-label="Зеркальное изображение камеры">
+        <video muted playsinline autoplay></video>
+        <canvas width="1280" height="720" aria-hidden="true"></canvas>
+        <div class="bounds" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div id="guide">
+          <img src="/hand.svg" width="84" height="96" alt="" />
+          <span id="placeholder">Камера выключена</span>
+        </div>
+      </section>
+      <div class="instruction">
+        <p id="hint" aria-live="polite">Введи одноразовый код из плагина в Figma</p>
+        <progress max="1" value="0" hidden aria-label="Удержание жеста"></progress>
+      </div>
+      <form>
+        <input
+          type="text"
+          inputmode="numeric"
+          aria-label="Код из Figma"
+          autocomplete="off"
+          spellcheck="false"
+          required
+          maxlength="6"
+          pattern="[0-9]{6}"
+          placeholder="6 цифр"
+        />
+        <button id="start" disabled>Включить камеру</button>
+      </form>
+      <div id="actions" hidden>
+        <button id="reset" hidden>Начать калибровку заново</button>
+        <button id="toggle" hidden>Показать камеру</button>
+        <button id="disconnect">Отключить</button>
+      </div>
+    </main>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

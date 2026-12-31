@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gesture Controls</title>
+    <!--STYLE-->
+  </head>
+  <body tabindex="-1">
+    <header class="row">
+      <div id="status" class="row" role="status">
+        <i aria-hidden="true"></i>
+        <strong id="statusText">Нет связи</strong>
+      </div>
+      <div class="row">
+        <button class="icon" id="compact" title="Свернуть" aria-label="Свернуть" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m4 10 4-4 4 4" />
+          </svg>
+        </button>
+        <button class="icon" id="disconnect" title="Отключить" aria-label="Отключить" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5V7m-3.2-3.5a5.7 5.7 0 1 0 6.4 0" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="controls">
+        <div id="layer" class="row">
+          <svg id="lock" viewBox="0 0 16 16" role="img" aria-label="Заблокировано" hidden>
+            <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
+            <path d="M5.5 7V4.5a2.5 2.5 0 1 1 5 0V7M8 10v1" />
+          </svg>
+          <strong class="truncate" id="target">Выбери объект или включи навигацию</strong>
+          <span id="layerType"></span>
+        </div>
+        <div class="stack">
+          <div id="groups" class="row" role="group" aria-label="Группа инструментов">
+            <button aria-pressed="false">Холст</button>
+            <button aria-pressed="false">Объект</button>
+            <button aria-pressed="true">Макет</button>
+          </div>
+          <div class="row">
+            <select id="mode" aria-label="Инструмент">
+              <option>Интервал</option>
+            </select>
+            <select id="step" aria-label="Шаг">
+              <option>Шаг 4 px</option>
+            </select>
+          </div>
+          <select id="axis" aria-label="Стороны отступов" hidden>
+            <option value="all">Все</option>
+            <option value="horizontal">По горизонтали</option>
+            <option value="vertical">По вертикали</option>
+          </select>
+        </div>
+      </section>
+
+      <section id="pair" class="stack">
+        <div class="row">
+          <strong id="pairTitle">Подключение камеры</strong>
+          <span id="time"></span>
+        </div>
+        <output id="code" hidden></output>
+        <p id="help">Связываюсь с локальным сервисом…</p>
+        <input id="address" aria-label="Адрес страницы камеры" readonly hidden />
+      </section>
+
+      <section id="tools" class="stack" hidden>
+        <div class="row">
+          <strong id="previewTitle">Предпросмотр</strong>
+          <button id="parent" hidden>Выбрать родителя</button>
+        </div>
+        <svg id="diagram" role="img" aria-label="Предпросмотр" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="readout">
+          <output id="value"></output>
+          <span id="order"></span>
+        </div>
+        <p id="hint"></p>
+      </section>
+    </main>
+
+    <div class="summary row">
+      <strong id="tool"></strong>
+      <span id="summaryValue"></span>
+    </div>
+
+    <footer>
+      <div
+        id="progress"
+        role="progressbar"
+        aria-label="Удержание жеста"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        hidden
+      >
+        <div></div>
+      </div>
+      <div class="row" id="pairActions">
+        <button id="connect" class="primary" disabled>Подключить камеру</button>
+        <button id="copy">Скопировать адрес</button>
+      </div>
+      <div class="row" id="actions" hidden>
+        <button id="toggle" class="primary">Начать</button>
+        <button id="cancel" hidden>Отменить</button>
+        <button id="apply" class="primary" hidden>Применить</button>
+      </div>
+    </footer>
+    <!--SCRIPT-->
+  </body>
+</html>

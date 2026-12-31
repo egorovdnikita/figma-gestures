@@ -1,0 +1,168 @@
+import type { Hand } from '../shared/types'
+
+export type Point = { x: number; y: number }
+export type Detection = { side: string; score: number; points: Point[] }
+export type Observed = {
+  hand: Hand
+  points: Point[]
+  pinch: number
+  pair: boolean
+}
+type Track = { id: number; points: Point[]; at: number; pinching: boolean }
+
+function clamp(x: number, min = 0, max = 1) {
+  return Math.min(max, Math.max(min, x))
+}
+
+export const prompts = [
+  'Покажи открытую ладонь',
+  'Сведи большой и указательный пальцы',
+  'Разведи большой и указательный пальцы',
+  'Сведи указательный и средний пальцы. Остальные согни',
+  'Разведи указательный и средний пальцы',
+  'Готово. Вернись в Figma',
+]
+
+/** Измерения существуют только внутри текущего сеанса. */
+export class Calibration {
+  stage = 0
+  progress = 0
+  private since = 0
+  private last = -Infinity
+  private id = 0
+  private samples: number[] = []
+  private values: number[] = []
+  get ready() {
+    return this.stage === prompts.length - 1
+  }
+  get pinchRange() {
+    if (this.stage < 3) return [0.25, 0.4]
+    const lo = this.values[1]
+    const span = this.values[2] - lo
+    return [clamp(lo + span * 0.22, 0.18, 0.32), clamp(lo + span * 0.43, 0.36, 0.5)]
+  }
+  get spreadRange() {
+    return this.ready ? this.values.slice(3) : null
+  }
+  update(observed: Observed[], at: number) {
+    if (this.ready) return
+    const entry = observed.length === 1 ? observed[0] : undefined
+    const fits =
+      entry &&
+      [
+        entry.hand.pose === 'open',
+        entry.hand.pose === 'pinch' && entry.pinch <= 0.25,
+        entry.hand.pose !== 'fist' && entry.pinch >= 0.55,
+        entry.pair && entry.hand.spread < 0.4,
+        entry.pair && entry.hand.spread > this.values[3] + 0.24,
+      ][this.stage]
+    if (!fits || !entry || at - this.last > 180 || this.id !== entry.hand.id) {
+      this.samples = []
+      this.progress = 0
+      this.since = at
+    }
+    if (!fits || !entry) {
+      this.last = -Infinity
+      return
+    }
+    this.last = at
+    this.id = entry.hand.id
+    this.samples.push(this.stage < 3 ? entry.pinch : entry.hand.spread)
+    this.progress = clamp((at - this.since) / (this.stage === 0 ? 500 : 320))
+    if (this.progress === 1) {
+      this.values.push(this.samples.sort((a, b) => a - b)[Math.floor(this.samples.length / 2)])
+      this.stage++
+      this.progress = 0
+      this.last = -Infinity
+    }
+  }
+}
+
+/** Координаты модели — незеркальные. Отражаем один раз на входе. */
+export class Tracker {
+  private tracks = new Map<string, Track>()
+  private next = 1
+  readonly calibration = new Calibration()
+
+  update(detections: Detection[], width: number, height: number, at: number): Observed[] {
+    const observed: Observed[] = []
+    const active = new Map<string, Track>()
+    for (const { points: raw, side, score } of detections) {
+      if (
+        !['Left', 'Right'].includes(side) ||
+        !(score >= 0.65) ||
+        raw.length !== 21 ||
+        raw.some(({ x, y }) => !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) ||
+        detections.filter((d) => d.side === side).length !== 1
+      )
+        continue
+
+      const prior = this.tracks.get(side)
+      const dt = prior ? at - prior.at : Infinity
+      const same =
+        prior &&
+        dt <= 180 &&
+        dt > 0 &&
+        Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18
+      const amount = same ? 1 - Math.exp(-dt / 40) : 1
+      const points = raw.map(({ x, y }, i) => ({
+        x: (1 - x) * amount + (prior?.points[i].x ?? 0) * (1 - amount),
+        y: y * amount + (prior?.points[i].y ?? 0) * (1 - amount),
+      }))
+      const dx = (a: number, b: number) => (points[a].x - points[b].x) * width
+      const dy = (a: number, b: number) => (points[a].y - points[b].y) * height
+      const dist = (a: number, b: number) => Math.hypot(dx(a, b), dy(a, b))
+      const palm = dist(5, 17)
+      if (palm < Math.max(18, height * 0.042) || palm < dist(0, 9) * 0.36) continue
+
+      const spread = dist(8, 12) / palm
+      const pinch = dist(4, 8) / palm
+      // Неуверенно согнутый палец не считаем ни вытянутым, ни частью кулака.
+      const tips = [8, 12, 16, 20]
+      const [index, middle, ring, pinky] = tips.map(
+        (tip) =>
+          dist(tip, 0) > dist(tip - 2, 0) + palm * 0.12 && dist(tip, tip - 3) > dist(tip - 2, tip - 3) * 1.3,
+      )
+      const [iFold, mFold, rFold, pFold] = tips.map(
+        (tip) => dist(tip, 0) < dist(tip - 2, 0) && dist(tip, tip - 3) < palm * 0.78,
+      )
+      const folded = iFold && mFold && rFold && pFold
+      const thumbUp =
+        dy(2, 4) > palm * 0.5 &&
+        dy(3, 4) > palm * 0.18 &&
+        Math.abs(dx(2, 4)) < dy(2, 4) * 0.85 &&
+        dy(5, 4) > palm * 0.22
+      const pair = index && middle && rFold && pFold
+      const [close, release] = this.calibration.pinchRange
+      const pinching = same && prior.pinching ? pinch <= release : pinch < close
+      const id = same ? prior.id : this.next++
+      let pose: Hand['pose'] = 'other'
+      // У кулака большой палец может перекрывать указательный. Щипок
+      // распознаём только когда ладонь не сжата и кончики видны над ней.
+      if (folded) {
+        if (thumbUp && !pinching) pose = 'thumb'
+        else if (!thumbUp && dist(4, 9) < palm * 0.8) pose = 'fist'
+      } else if (pinching && (!iFold || dist(8, 5) > palm * 0.45)) pose = 'pinch'
+      else if (pair) pose = 'two'
+      else if (index && middle && ring && pinky) pose = 'open'
+      else if (index && mFold && rFold && pFold) pose = 'point'
+
+      active.set(side, { id, at, points, pinching: pose === 'pinch' })
+      // Для выбора границы центральных 80% соответствуют краям viewport.
+      // Для перемещения и навигации сохраняем исходный масштаб кадра.
+      const { x, y } =
+        pose === 'point'
+          ? { x: clamp((points[8].x - 0.1) / 0.8), y: clamp((points[8].y - 0.1) / 0.8) }
+          : pose === 'pinch'
+            ? { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2 }
+            : points[9]
+      const angle = (Math.atan2(-dy(17, 5), dx(17, 5)) * 180) / Math.PI
+      const hand: Hand = { id, pose, x, y, angle, spread: clamp(spread, 0, 10) }
+      observed.push({ hand, points, pinch, pair })
+    }
+    this.tracks = active
+    observed.sort((a, b) => a.hand.id - b.hand.id)
+    this.calibration.update(observed, at)
+    return observed
+  }
+}
