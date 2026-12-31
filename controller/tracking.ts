@@ -8,7 +8,14 @@ export type Observed = {
   pinch: number
   pair: boolean
 }
-type Track = { id: number; points: Point[]; at: number; pose: Hand['pose']; missed: boolean }
+type Track = {
+  id: number
+  points: Point[]
+  at: number
+  pose: Hand['pose']
+  missed: boolean
+  lastPinch?: number
+}
 const trackLifetime = 280
 
 // После разрыва проверяем запястье и костяшки по границам прежней ладони.
@@ -160,20 +167,41 @@ export class Tracker {
         dist(tip, tip - 3) < palm * (holdingPair ? 0.95 : 0.88)
       const pair = raised(8) && raised(12) && tucked(16) && tucked(20)
       const [close, release] = this.calibration.pinchRange
-      const pinching = same && !returning && prior.pose === 'pinch' ? pinch <= release : pinch < close
+      // После одного выпавшего кадра рука может вернуться уже в зоне
+      // гистерезиса. Для продолжения нужны тот же ID и свежий контакт.
+      const lastPinch = same ? prior.lastPinch : undefined
+      const held = lastPinch !== undefined && at - lastPinch <= 160
+      const pinching = held ? pinch <= release : pinch < close
+
+      // Согнутый указательный при щипке и кулаке выглядит похоже.
+      // В щипке его кончик выходит за край ладони вперёд либо к большому
+      // пальцу. Проекции на оси кисти сохраняются при повороте и отражении.
+      const forward = (dx(8, 5) * dx(9, 0) + dy(8, 5) * dy(9, 0)) / (palm * Math.max(1, dist(9, 0)))
+      const outward = (dx(8, 5) * dx(5, 17) + dy(8, 5) * dy(5, 17)) / (palm * palm)
+      const outside =
+        dist(8, 5) > palm * (held ? 0.2 : 0.28) && (forward > 0.16 || (outward > 0.22 && forward > -0.06))
+      const grip = index || (outside && (!folded || dist(4, 2) > palm * 0.33))
       const id = same ? prior.id : this.next++
       let pose: Hand['pose'] = 'other'
-      // У кулака большой палец может перекрывать указательный. Щипок
-      // распознаём только когда ладонь не сжата и кончики видны над ней.
-      if (folded) {
+      if (pinching && grip) pose = 'pinch'
+      else if (folded) {
         if (thumbUp && !pinching) pose = 'thumb'
         else if (!thumbUp && dist(4, 9) < palm * 0.8) pose = 'fist'
-      } else if (pinching && (!iFold || dist(8, 5) > palm * 0.45)) pose = 'pinch'
-      else if (pair) pose = 'two'
+      } else if (pair) pose = 'two'
       else if (index && middle && ring && pinky) pose = 'open'
       else if (index && mFold && rFold && pFold) pose = 'point'
 
-      active.set(side, { id, at, points, pose, missed: false })
+      // При единичном небольшом выбросе даём следующему измерению
+      // вернуться в зону удержания. Не подставляем ни жест, ни координаты.
+      const jitter = held && pinch <= release + 0.08 && (pose === 'other' || (pose === 'point' && grip))
+      active.set(side, {
+        id,
+        at,
+        points,
+        pose,
+        missed: false,
+        lastPinch: pose === 'pinch' ? at : jitter ? lastPinch : undefined,
+      })
       // Для выбора границы центральных 80% соответствуют краям viewport.
       // Для перемещения и навигации сохраняем исходный масштаб кадра.
       const { x, y } =

@@ -343,3 +343,172 @@ test('При новом захвате перемещение, размер и �
     else assert.equal(g.change.factor, 1.875)
   }
 })
+
+test('Выбор вложенного Cover → «Переместить Card» → щипок → один сдвиг только Card', async () => {
+  const { h, hold } = await setup()
+  const cover = Object.assign(h.card.children[0], {
+    name: 'Cover',
+    parent: h.card,
+    layoutPositioning: 'AUTO',
+  })
+  h.page.selection = [cover]
+  h.events.selectionchange()
+  h.send({ type: 'mode', mode: 'select', step: 1, axis: 'all' })
+  const action = h.state.moveAction
+  assert.equal(action?.name, 'Card')
+  assert.equal(action?.parent, true)
+  assert.equal(h.page.selection[0], cover)
+  h.send({ type: 'moveSelection', token: action!.token, step: 1 })
+  h.events.selectionchange()
+  assert.equal(h.state.mode, 'move')
+  assert.ok(h.state.active)
+  assert.equal(h.page.selection[0], h.card)
+  hold(5, 'pinch')
+  hold(5, 'pinch', { x: 0.55, y: 0.46 })
+  hold(6, 'point')
+  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY +30 px')
+  assert.equal(h.commits, 0)
+  assert.ok(h.state.tx)
+  h.send({ type: 'apply', tx: h.state.tx! })
+  await new Promise(setImmediate)
+  assert.equal(h.commits, 1)
+  assert.deepEqual([h.card.x, h.card.y, cover.x, cover.y], [50, 30, 12, 8])
+})
+
+test('Нельзя переключить цель по прошлой кнопке, у блокировки или привязки нет обхода', async () => {
+  const { h } = await setup()
+  h.send({ type: 'mode', mode: 'select', step: 1, axis: 'all' })
+  const action = h.state.moveAction
+  assert.equal(action?.name, 'Card')
+  const cover = Object.assign(h.card.children[0], {
+    name: 'Cover',
+    parent: h.card,
+    layoutPositioning: 'AUTO',
+  })
+  h.page.selection = [cover]
+  h.send({ type: 'moveSelection', token: action!.token, step: 1 })
+  assert.equal(h.page.selection[0], cover)
+  assert.equal(h.state.mode, 'select')
+  h.events.selectionchange()
+  const next = h.state.moveAction
+  assert.notEqual(next?.token, action!.token)
+  h.card.locked = true
+  h.events.nodechange()
+  assert.equal(h.state.moveAction, undefined)
+  h.card.locked = false
+  Object.assign(h.card, { boundVariables: { x: { type: 'VARIABLE_ALIAS', id: 'sample' } } })
+  h.events.nodechange()
+  assert.equal(h.state.moveAction, undefined)
+  h.send({ type: 'moveSelection', token: next!.token, step: 1 })
+  assert.equal(h.page.selection[0], cover)
+  assert.equal(h.commits, 0)
+})
+
+test('Открытая ладонь при отпускании щипка не стирает сдвиг. Для отмены её показывают заново', async () => {
+  const { h, hold } = await setup()
+  h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+  hold(5, 'pinch')
+  hold(5, 'pinch', { x: 0.55 })
+  hold(22, 'open')
+  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY 0 px')
+  assert.ok(h.state.tx)
+  hold(5, 'point')
+  hold(14, 'open')
+  assert.equal(h.state.preview, undefined)
+  assert.equal(h.commits, 0)
+})
+
+test('Переход щипка в кулак сохраняет сдвиг. Повторный щипок позволяет довести слой', async () => {
+  const { h, hold } = await setup()
+  h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+  hold(5, 'pinch')
+  hold(4, 'pinch', { x: 0.56 })
+  hold(20, 'fist')
+  assert.equal(h.state.preview?.value, 'ΔX +60 · ΔY 0 px')
+  const old = h.state.tx
+  assert.ok(old)
+  hold(2, 'pinch', { x: 0.3 })
+  assert.equal(h.state.tx, undefined)
+  h.send({ type: 'apply', tx: old })
+  hold(3, 'pinch', { x: 0.3 })
+  hold(4, 'pinch', { x: 0.32 })
+  hold(6, 'point')
+  assert.equal(h.state.preview?.value, 'ΔX +65 · ΔY 0 px')
+  assert.notEqual(h.state.tx, old)
+  assert.equal(h.commits, 0)
+})
+
+test('Краткая смена позы и дрожание пальцев не фиксируют ложный сдвиг', async () => {
+  const { h, hold } = await setup()
+  h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+  hold(5, 'pinch')
+  for (let i = 0; i < 14; i++) hold(1, 'pinch', { x: 0.5 + (i % 2 ? -0.002 : 0.002), y: 0.403 })
+  assert.equal(h.state.preview?.changed, false)
+  hold(3, 'pinch', { x: 0.55 })
+  hold(3, 'other')
+  assert.equal(h.state.tx, undefined)
+  hold(6, 'pinch', { x: 0.57 })
+  assert.equal(h.state.preview?.value, 'ΔX +70 · ΔY 0 px')
+  assert.equal(h.state.tx, undefined)
+})
+test('Вторая видимая рука не мешает единственному щипку, два одновременных захвата неоднозначны', async () => {
+  const { h, next } = await setup()
+  h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+  for (let i = 0; i < 7; i++) next(hand('pinch'), hand('pinch', { id: 2 }))
+  assert.equal(!!h.state.preview, false)
+  for (let i = 0; i < 5; i++) next(hand('other'), hand('pinch', { id: 2 }))
+  for (let i = 0; i < 5; i++) next(hand('pinch', { x: 0.1 }), hand('pinch', { id: 2, x: 0.57 }))
+  assert.equal(h.state.preview?.value, 'ΔX +70 · ΔY 0 px')
+  assert.equal(h.commits, 0)
+})
+
+test('На паузе кнопка выбирает родителя и включает перемещение без записи или повторного старта', async () => {
+  const { h, hold } = await setup()
+  h.send({ type: 'pause' })
+  const cover = Object.assign(h.card.children[0], {
+    name: 'Cover',
+    parent: h.card,
+    layoutPositioning: 'AUTO',
+  })
+  h.page.selection = [cover]
+  h.events.selectionchange()
+  assert.ok(h.state.target.reason)
+  assert.equal(h.state.active, false)
+  const token = h.state.moveAction!.token
+  h.send({ type: 'moveSelection', token, step: 1 })
+  h.events.selectionchange()
+  assert.equal(h.page.selection[0], h.card)
+  assert.equal(h.state.active, true)
+  assert.equal(h.state.mode, 'move')
+  assert.equal(h.state.moveAction, undefined)
+  hold(5, 'pinch')
+  hold(4, 'pinch', { x: 0.55 })
+  h.send({ type: 'moveSelection', token, step: 4 })
+  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY 0 px')
+  assert.equal(h.state.step, 1)
+  assert.equal(h.commits, 0)
+})
+
+test('После потери руки для доводки нужен непрерывный щипок 0,2 с. Ещё один пропуск сохраняет точность', async () => {
+  const { h, hold, next } = await setup()
+  h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+  hold(5, 'pinch')
+  hold(4, 'pinch', { x: 0.55 })
+  hold(5, 'point')
+  assert.ok(h.state.tx)
+  next()
+  hold(4, 'point')
+  hold(1, 'pinch', { x: 0.3 })
+  hold(4, 'pinch', { x: 0.38 })
+  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY 0 px')
+  assert.equal(h.state.tx, undefined)
+  hold(3, 'pinch', { x: 0.384 })
+  assert.equal(h.state.preview?.value, 'ΔX +51 · ΔY 0 px')
+  next()
+  hold(5, 'pinch', { x: 0.47 })
+  hold(3, 'pinch', { x: 0.49 })
+  hold(6, 'open')
+  assert.equal(h.state.preview?.value, 'ΔX +56 · ΔY 0 px')
+  assert.ok(h.state.tx)
+  assert.equal(h.commits, 0)
+})

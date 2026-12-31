@@ -60,7 +60,7 @@ function project(parent: Box, x: number, y: number) {
   return { x: parent.x + x * c - y * s, y: parent.y + x * s + y * c }
 }
 
-function selection(target: Target, preview?: Preview) {
+function selection(target: Target, preview?: Preview, moving = false) {
   const xs: number[] = [],
     ys: number[] = []
   function add(box: Box, accent: boolean, radii?: number[]) {
@@ -92,6 +92,21 @@ function selection(target: Target, preview?: Preview) {
     y = Math.min(...ys)
   const w = Math.max(...xs) - x,
     h = Math.max(...ys) - y
+  if (moving && target.box) {
+    // При сдвиге точка отсчёта остаётся в центре. Масштаб схемы
+    // не меняется на каждом пикселе движения.
+    const b = target.box
+    const pivot = project(b, b.width / 2, b.height / 2)
+    const minH = Math.max(1, b.height * 1.65, b.width * 0.64)
+    const needed =
+      Math.max(
+        ...xs.map((u) => (Math.abs(u - pivot.x) * 2) / 2.85),
+        ...ys.map((v) => Math.abs(v - pivot.y) * 2),
+      ) * 1.08
+    const height = Math.max(minH, needed)
+    view({ x: pivot.x - height * 1.425, y: pivot.y - height / 2, width: height * 2.85, height })
+    return
+  }
   const margin = Math.max(w / 3, h, 1) * 0.07
   view({ x: x - margin, y: y - margin, width: w + 2 * margin, height: h + 2 * margin })
 }
@@ -100,14 +115,14 @@ export function diagram({ target, preview, map, mode }: State) {
   const canvas = mode === 'browse' || mode === 'select'
   svg.toggleAttribute('hidden', canvas ? !map : !target.box)
   if (svg.hasAttribute('hidden')) return
-  const key = JSON.stringify(canvas ? [map?.bounds, map?.boxes, map?.candidateBox] : [target, preview])
+  const key = JSON.stringify(canvas ? [map?.bounds, map?.boxes, map?.candidateBox] : [mode, target, preview])
   if (previous !== key) {
     previous = key
     svg.replaceChildren(scene, pointer)
     scene.removeAttribute('clip-path')
     scene.replaceChildren()
     if (canvas && map) viewport(map)
-    else selection(target, preview)
+    else selection(target, preview, mode === 'move')
   }
   const location = canvas && map?.pointer
   pointer.toggleAttribute('hidden', !location)

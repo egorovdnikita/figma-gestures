@@ -61,6 +61,7 @@ let until = 0
 let pending: number | undefined
 let controlsKey = ''
 let lastTracked = -Infinity
+let pressedMove: number | undefined
 
 function text(id: string, value = '') {
   const el = get(id)
@@ -150,7 +151,21 @@ function controls({
   select('axis').hidden = mode !== 'padding'
   select('axis').value = axis
   document.body.classList.toggle('pad', mode === 'padding')
+  document.body.classList.toggle('selecting', mode === 'select')
   text('tool', names[mode])
+}
+
+function moveShortcut(s: State) {
+  const action = !s.preview && s.ready ? s.moveAction : undefined
+  const move = button('moveSelection')
+  const label = action ? 'Переместить ' + action.name : ''
+  text('moveSelection', label)
+  move.title = label
+  move.classList.toggle('primary', s.mode === 'select' || !!s.target.reason)
+  move.hidden = !action
+  get('actions').classList.toggle('with-move', !!action)
+  if (action?.token !== pressedMove) pressedMove = undefined
+  return action
 }
 
 function readout(s: State) {
@@ -167,7 +182,10 @@ function readout(s: State) {
   )
   const selecting = mode === 'select'
   const moving = mode === 'browse'
-  const value = selecting ? map?.candidate || 'Укажи на объект' : preview?.value || target.value || ''
+  const move = moveShortcut(s)
+  const value = selecting
+    ? map?.candidate || (move ? 'Выбрано · ' + target.name : 'Укажи на объект')
+    : preview?.value || target.value || ''
   text(
     'previewTitle',
     moving
@@ -202,16 +220,29 @@ function readout(s: State) {
               ? 'Слева, справа'
               : 'Сверху, снизу',
   )
-  const hint = notice || target.reason || s.hint
+  const selectionHint = selecting && move ? 'Щипок выделяет слой.' : ''
+  const describeMove = selecting || mode === 'move'
+  const layoutHint = move?.parent && describeMove ? 'Положение слоя задаёт Auto Layout.' : ''
+  const startHint = move && describeMove && !active ? '«Переместить» сразу включит управление.' : ''
+  const guidance = [selectionHint, layoutHint, startHint].filter(Boolean).join(' ')
+  const hint =
+    notice ||
+    (selecting && (map?.pointer || s.hint.startsWith('Сложная форма')) ? s.hint : '') ||
+    (mode !== 'move' && target.reason) ||
+    guidance ||
+    target.reason ||
+    s.hint
   text('hint', hint === get('target').textContent ? '' : hint)
   const summary =
+    (selecting && !map?.candidate ? [selectionHint, layoutHint].filter(Boolean).join(' ') : '') ||
+    (move?.parent && layoutHint) ||
     value ||
     (hint.startsWith('Значение связано')
       ? 'Связано с переменной'
       : hint === 'Выбери объект или включи навигацию'
         ? 'Выбери объект'
         : hint)
-  get('summaryValue').classList.toggle('dense', summary.length > 27)
+  get('summaryValue').classList.toggle('dense', summary.length > 27 && summary !== map?.candidate)
   text('summaryValue', summary)
   get('summaryValue').title = value || hint
   get('parent').hidden = !selecting || !map?.parent
@@ -221,7 +252,7 @@ function readout(s: State) {
   if (!compact) diagram(s)
   text('toggle', active ? 'Пауза' : 'Начать')
   button('toggle').disabled = !active && !!target.reason
-  button('toggle').classList.toggle('primary', !active)
+  button('toggle').classList.toggle('primary', !active && !(move && (selecting || target.reason)))
   button('apply').hidden = button('cancel').hidden = !preview
   button('apply').disabled = tx === undefined || pending === tx || !preview?.changed || !active || !tracking
 }
@@ -235,6 +266,7 @@ function render() {
   if (state) controls(state)
   else if (!controlsKey) controls({ mode: 'gap', step: 4, axis: 'all', target: { name: '', type: '' } })
   if (!ready || !state) {
+    pressedMove = undefined
     resize(false)
     get('progress').hidden = true
     pairing()
@@ -283,6 +315,55 @@ button('compact').onclick = () => {
   render()
 }
 button('parent').onclick = () => send({ type: 'parent' })
+const moveButton = button('moveSelection')
+// При двойном клике под указателем может уже оказаться другая кнопка.
+let lastFooterClick: { at: number; x: number; y: number; move: boolean } | undefined
+get('actions').addEventListener(
+  'click',
+  (event) => {
+    if (!event.detail) return
+    const move = event.target === moveButton
+    const last = lastFooterClick
+    if (
+      last &&
+      (move || last.move) &&
+      event.timeStamp - last.at < 400 &&
+      Math.hypot(last.x - event.clientX, last.y - event.clientY) < 6
+    ) {
+      event.stopImmediatePropagation()
+      event.preventDefault()
+      pressedMove = undefined
+      return
+    }
+    lastFooterClick = { at: event.timeStamp, x: event.clientX, y: event.clientY, move }
+  },
+  true,
+)
+// Не меняем цель, если между нажатием и отпусканием сменились слой или режим.
+moveButton.onpointerdown = () => {
+  pressedMove = state?.moveAction?.token
+}
+moveButton.onpointercancel = () => {
+  pressedMove = undefined
+}
+moveButton.onkeydown = (event) => {
+  if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) pressedMove = state?.moveAction?.token
+}
+moveButton.onclick = (event) => {
+  const token = pressedMove
+  pressedMove = undefined
+  if (!event.isTrusted || event.detail > 1 || document.hidden || !document.hasFocus()) return
+  if (
+    session.stage !== 'ready' ||
+    !state?.ready ||
+    state.preview ||
+    !state.moveAction ||
+    token !== state.moveAction.token
+  )
+    return
+  send({ type: 'moveSelection', token, step: steps.move })
+  document.body.focus()
+}
 button('connect').onclick = () => (session.stage === 'code' ? send({ type: 'open' }) : link.connect())
 button('disconnect').onclick = () => link.disconnect()
 

@@ -102,6 +102,24 @@ function checkOperation(n: Editable, mode: Mode, axis: Axis) {
   }
 }
 
+// Для слоя в потоке можно предложить ближайший свободный фрейм.
+// Любая смена цели требует отдельного действия в исходной панели.
+export function moveCandidate() {
+  const selection = figma.currentPage.selection
+  if (selection.length !== 1 || !eligible(selection[0])) return
+  const selected = selection[0]
+  let node: Editable = selected
+  while (
+    node.parent?.type === 'FRAME' &&
+    node.parent.layoutMode !== 'NONE' &&
+    node.layoutPositioning !== 'ABSOLUTE'
+  ) {
+    node = node.parent
+  }
+  if (!eligible(node) || checkOperation(node, 'move', 'all')) return
+  return { node, source: selected.id }
+}
+
 const boxOf = (n: SceneNode): Box => ({
   x: n.x,
   y: n.y,

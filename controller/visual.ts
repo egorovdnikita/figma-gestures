@@ -36,22 +36,34 @@ export function fit(width: number, height: number, vw: number, vh: number) {
   return ({ x, y }: Point): Point => ({ x: (width - w) / 2 + x * w, y: (height - h) / 2 + y * h })
 }
 
-type Grip = { since: number; origin?: Point; last: number }
+type Grip = { since: number; origin?: Point; last: number; paused?: boolean }
 // Это отметка движения пальцев в кадре. Выделение и позиция слоя остаются в Figma.
 export class Grips {
   private held = new Map<number, Grip>()
   update(hands: Hand[], time: number) {
     const next = new Map<number, Grip>()
+    const shown = new Map<number, Grip>()
     for (const hand of hands) {
-      if (hand.pose !== 'pinch') continue
       const old = this.held.get(hand.id)
-      const grip: Grip = old && time - old.last <= 200 && time > old.last ? old : { since: time, last: time }
+      const recent = old && time - old.last <= 200 && time > old.last
+      if (hand.pose !== 'pinch') {
+        // Не рисуем щипок из прошлого кадра. Его начало пока сохраняем,
+        // как и плагин при короткой ошибке классификации видимой кисти.
+        if (recent && time - old.last < 200) next.set(hand.id, { ...old, paused: true })
+        continue
+      }
+      const grip: Grip = recent ? old : { since: time, last: time }
+      if (grip.paused) {
+        grip.since += time - grip.last
+        grip.paused = false
+      }
       if (time - grip.since >= 200) grip.origin ??= { x: hand.x, y: hand.y }
       grip.last = time
       next.set(hand.id, grip)
+      shown.set(hand.id, grip)
     }
     this.held = next
-    return next
+    return shown
   }
 }
 

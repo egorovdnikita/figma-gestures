@@ -40,3 +40,18 @@ test('След начинается через 200 мс для каждой ки
   assert.equal(grip.update([hand(2, 0.7)], 450).get(2)?.origin, undefined)
   assert.equal(grip.update([hand(2, 0.8)], 720).get(2)?.origin, undefined)
 })
+test('Один ошибочный кадр приостанавливает след, сохраняя начало щипка видимой руки', () => {
+  const g = new Grips()
+  const hand: Hand = { id: 1, pose: 'pinch', x: 0.4, y: 0.3, angle: 0, spread: 0 }
+  const frame = (time: number, pose: Hand['pose'], x: number) =>
+    g.update([{ ...hand, x, pose }], time).get(1)?.origin
+  frame(0, 'pinch', 0.3)
+  frame(100, 'other', 0.35)
+  assert.equal(frame(150, 'pinch', 0.4), undefined)
+  frame(250, 'pinch', 0.4)
+  assert.equal(frame(350, 'pinch', 0.45)?.x, 0.45)
+  assert.equal(frame(400, 'point', 0.48), undefined)
+  assert.equal(frame(450, 'pinch', 0.55)?.x, 0.45)
+  g.update([], 475)
+  assert.equal(frame(510, 'pinch', 0.55), undefined)
+})

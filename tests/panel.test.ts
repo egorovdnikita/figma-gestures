@@ -189,3 +189,13 @@ test('Метрика обновления панели считает тольк
   }
   assert.match(label.title, /20.0 событий\/с.*28 мс/)
 })
+
+test('Переход к перемещению разрешён только из панели по действующему формату', () => {
+  const body = { type: 'moveSelection', token: 7, step: 1 } as const
+  const raw = encode(1, body)
+  assert.deepEqual(receiver('main')(raw), body)
+  for (const dest of ['fromPlugin', 'fromCamera', 'plugin', 'camera', 'ui'] as const)
+    assert.equal(receiver(dest)(raw), null)
+  for (const invalid of [{ token: 0 }, { step: 0 }, { step: 15 }, { id: 'card' }, { token: undefined }])
+    assert.equal(receiver('main')(JSON.stringify({ v: 1, seq: 1, body: { ...body, ...invalid } })), null)
+})

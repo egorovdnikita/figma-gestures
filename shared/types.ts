@@ -65,6 +65,7 @@ export type Command =
         | 'tick'
     }
   | { type: 'apply'; tx: number }
+  | { type: 'moveSelection'; token: number; step: number }
   | { type: 'compact'; compact: boolean }
   | { type: 'mode'; mode: Mode; axis: Axis; step: number }
   | ({ type: 'frame' } & Frame)
@@ -78,6 +79,7 @@ export interface State {
   axis: Axis
   step: number
   target: Target
+  moveAction?: { name: string; token: number; parent: boolean }
   preview?: Preview
   tx?: number
   hint: string

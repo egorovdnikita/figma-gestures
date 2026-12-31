@@ -1,7 +1,7 @@
 import { handPainter } from './hand'
 
 // Учебные позы используются только в иллюстрациях под живой областью.
-const fingers = [
+export const fingers = [
   [74, 92],
   [54, 80],
   [42, 69],
@@ -24,7 +24,7 @@ const fingers = [
   [95, 55],
   [94, 63],
 ]
-const pinch = [
+export const pinch = [
   [74, 92],
   [54, 82],
   [40, 70],

@@ -12,7 +12,7 @@ export const distance = ([a, b]: Hand[]) => Math.hypot(((a.x - b.x) * 16) / 9, a
 export const prompts: Record<Mode, string> = {
   browse: 'Открой ладонь для обзора или две для масштаба',
   select: 'Укажи на слой, затем сделай щипок',
-  move: 'Сведи большой и указательный пальцы',
+  move: 'Сведи большой и указательный пальцы на 0,2 с',
   size: 'Сделай щипок обеими руками',
   rotate: 'Сделай щипок и поверни кисть',
   copy: 'Подними большой палец на 0,5 с',
@@ -20,7 +20,8 @@ export const prompts: Record<Mode, string> = {
   padding: 'Покажи указательный и средний пальцы',
   radius: 'Покажи указательный и средний пальцы',
 }
-type Result = 'uncertain' | 'lost' | 'cancel' | 'capture' | 'preview' | 'confirm' | 'abandon' | undefined
+type Result =
+  'regrip' | 'uncertain' | 'lost' | 'cancel' | 'capture' | 'preview' | 'confirm' | 'abandon' | undefined
 // Положение и исходная величина запоминаются только по завершении захвата.
 export class Gesture {
   phase: 'idle' | 'hold' | 'drag' | 'review' | 'wait' = 'idle'
@@ -44,6 +45,12 @@ export class Gesture {
   private lastMatch = 0
   private uncertain = false
   private recoveringAt?: number
+  private regripAt?: number
+  private fine = false
+  private palmArmed = false
+  private palmExit?: number
+  private motion: Hand[] = []
+  private position = { x: 0, y: 0 }
   reset(wait = false) {
     this.phase = wait ? 'wait' : 'idle'
     this.progress = 0
@@ -57,6 +64,9 @@ export class Gesture {
     this.uncertain = false
     this.recoveringAt = undefined
     this.samples = []
+    this.regripAt = this.palmExit = undefined
+    this.fine = false
+    this.motion = []
     this.held = this.lastPose
   }
   lost() {
@@ -67,6 +77,7 @@ export class Gesture {
     if (this.phase === 'drag' || this.phase === 'review') {
       if (this.samples.length) this.samples = []
       this.frozen = true
+      this.regripAt = this.palmExit = undefined
       this.recoveringAt = undefined
       this.uncertain = this.confirmed = false
       this.hint = 'Верни руку в кадр. Предпросмотр приостановлен'
@@ -81,23 +92,52 @@ export class Gesture {
     if (this.samples.length > 3) this.samples.shift()
     return this.samples.length < 3 ? spread : [...this.samples].sort((a, b) => a - b)[1]
   }
-  private anchor(hands: Hand[], t: number, layout: boolean) {
+  private anchor(hands: Hand[], t: number, layout: boolean, mode: Mode) {
     this.start = layout ? [{ ...hands[0], spread: this.stableSpread }] : hands
+    this.motion = []
+    this.position = { x: hands[0].x, y: hands[0].y }
     this.offset = { ...this.change }
     this.lastMatch = this.moved = t
     this.progress = 0
     this.turn = this.offset.angle
     this.previous = hands[0].angle
     this.samples = []
-    this.hint = layout ? 'Измени расстояние между пальцами' : 'Измени положение и отпусти щипок'
+    this.hint = layout
+      ? 'Измени расстояние между пальцами'
+      : mode === 'move'
+        ? this.fine
+          ? 'Точная настройка. Сдвиг в 4 раза меньше'
+          : 'Двигай кисть. Отпусти щипок для проверки'
+        : 'Измени положение и отпусти щипок'
   }
-  private reviewHint() {
-    return this.confirmed ? 'Жест принят. Нажми «Применить»' : 'Сожми кулак или нажми «Применить»'
+  private reviewHint(mode: Mode) {
+    if (this.confirmed) return 'Жест принят. Нажми «Применить»'
+    return mode === 'move'
+      ? 'Держи руку в кадре. Повтори щипок для точной настройки или нажми «Применить»'
+      : 'Сожми кулак или нажми «Применить»'
   }
-  private review() {
+  private review(mode: Mode) {
     this.phase = 'review'
+    this.regripAt = this.palmExit = undefined
+    this.palmArmed = mode !== 'move'
+    this.confirm = ''
     this.progress = 0
-    this.hint = this.reviewHint()
+    this.hint = this.reviewHint(mode)
+  }
+  private move(hand: Hand, width: number, height: number, step: number) {
+    this.motion.push(hand)
+    if (this.motion.length > 3) this.motion.shift()
+    // Медиана убирает рывок кончиков в момент отпускания. Небольшое
+    // дрожание вокруг уже показанной позиции не меняет ни одну из осей.
+    const axis = (key: 'x' | 'y', size: number, tolerance: number) => {
+      const value =
+        this.motion.length === 3 ? this.motion.map((p) => p[key]).sort((a, b) => a - b)[1] : hand[key]
+      if (Math.abs(value - this.position[key]) > tolerance) this.position[key] = value
+      const scale = this.fine ? size / 4 : size
+      return Math.round(((this.position[key] - this.start[0][key]) * scale) / step) * step
+    }
+    this.change.dx = this.offset.dx + axis('x', width, 0.0025)
+    this.change.dy = this.offset.dy + axis('y', height, 0.0045)
   }
   update(
     { hands, time: t }: Frame,
@@ -112,6 +152,15 @@ export class Gesture {
       return 'lost'
     }
     if (this.start.length) hands = this.start.map((h) => hands.find((current) => current.id === h.id)!)
+    else if (mode === 'move' && this.phase === 'idle' && hands.length > 1) {
+      const gripping = hands.filter((h) => h.pose === 'pinch')
+      if (gripping.length !== 1) {
+        this.hint = 'Сделай щипок одной рукой'
+        return
+      }
+      hands = gripping
+    }
+    if (this.phase === 'idle') this.hint = ''
     const hand = hands[0]
     const pose = hand.pose
     this.lastPose = pose
@@ -139,28 +188,72 @@ export class Gesture {
         return 'lost'
       }
       if (layout && this.phase === 'drag') this.stableSpread = this.sample(hand.spread)
+      // Время с раскрытой кистью не засчитывается в новый щипок.
+      if (this.phase === 'review' && mode === 'move') {
+        if (match) this.regripAt ??= t
+        else this.regripAt = undefined
+      }
       this.recoveringAt ??= t
       this.progress = Math.min(1, (t - this.recoveringAt) / 200)
       this.hint = 'Удерживай руку, чтобы продолжить'
       if (this.progress < 1) return
       this.frozen = false
       this.recoveringAt = undefined
-      if (this.phase === 'review') this.review()
-      else this.anchor(hands, t, layout)
-      return 'preview'
+      if (this.phase !== 'review') {
+        this.phase = 'drag'
+        this.anchor(hands, t, layout, mode)
+        return 'preview'
+      }
+      if (mode !== 'move' || !match) {
+        this.review(mode)
+        return 'preview'
+      }
     }
     if (this.phase === 'review') {
+      if (mode === 'move') {
+        if (match) {
+          this.regripAt ??= t
+          this.confirm = ''
+          this.confirmed = false
+          this.progress = Math.min(1, (t - this.regripAt) / 200)
+          this.hint = 'Удерживай щипок, чтобы продолжить'
+          if (this.progress === 1) {
+            this.phase = 'drag'
+            this.regripAt = undefined
+            this.fine = true
+            this.anchor(hands, t, layout, mode)
+          }
+          return 'regrip'
+        }
+        if (this.regripAt !== undefined) {
+          this.review(mode)
+          return 'preview'
+        }
+        // Раскрытие пальцев завершает перетаскивание. Для отмены нужна
+        // отдельная открытая ладонь после выхода из позы отпускания.
+        if (!this.palmArmed) {
+          if (pose === 'open') {
+            this.palmExit = undefined
+            this.confirm = ''
+            this.progress = 0
+            this.hint = this.reviewHint(mode)
+            return
+          }
+          this.palmExit ??= t
+          if (t - this.palmExit >= 150) this.palmArmed = true
+        }
+      }
       if (pose !== 'fist' && pose !== 'open') {
         this.confirm = ''
         this.progress = 0
-        this.hint = this.reviewHint()
+        this.hint = this.reviewHint(mode)
         return
       }
       this.hint =
         pose === 'open'
           ? 'Удерживай ладонь для отмены'
           : this.confirmed
-            ? this.reviewHint()
+            ? this.reviewHint(mode)
             : 'Удерживай кулак'
       if (this.confirm !== pose) {
         this.confirm = pose
@@ -180,10 +273,12 @@ export class Gesture {
     if (!match) {
       if (this.phase === 'idle') return
       const release =
-        this.phase === 'drag' && !layout && hands.some((h) => h.pose !== 'pinch' && h.pose !== 'fist')
+        this.phase === 'drag' &&
+        !layout &&
+        (mode === 'move' || hands.some((h) => h.pose !== 'pinch' && h.pose !== 'fist'))
       // Одно неверное распознавание позы не завершает щипок и не
       // обнуляет интервал. Пропущенное время не идёт в зачёт удержания.
-      if (mode !== 'copy' && t - this.lastMatch < (release ? 100 : 180)) {
+      if (mode !== 'copy' && t - this.lastMatch < (mode === 'move' ? 200 : release ? 100 : 180)) {
         this.uncertain = true
         return 'uncertain'
       }
@@ -193,7 +288,7 @@ export class Gesture {
         return 'lost'
       }
       if (release) {
-        this.review()
+        this.review(mode)
         return 'preview'
       }
       this.reset()
@@ -212,7 +307,7 @@ export class Gesture {
     }
     if (this.phase === 'hold') {
       if (layout) this.stableSpread = this.sample(hand.spread)
-      this.hint = 'Удерживай жест'
+      this.hint = mode === 'move' ? 'Держи щипок на месте' : 'Удерживай жест'
       this.progress = Math.min(1, (t - this.since) / (mode === 'copy' ? 500 : 200))
       if (this.progress < 1) return
       if (two && distance(hands) < 0.08) {
@@ -220,8 +315,8 @@ export class Gesture {
         return
       }
       this.phase = 'drag'
-      this.anchor(hands, t, layout)
-      if (mode === 'copy') this.review()
+      this.anchor(hands, t, layout, mode)
+      if (mode === 'copy') this.review(mode)
       return 'capture'
     }
     const base = this.start[0]
@@ -236,10 +331,9 @@ export class Gesture {
       }
       this.hint = delta ? 'Замри на полсекунды' : 'Измени расстояние между пальцами'
       this.progress = delta ? Math.min(1, (t - this.moved) / 450) : 0
-      if (this.progress === 1) this.review()
+      if (this.progress === 1) this.review(mode)
     } else if (mode === 'move') {
-      this.change.dx = this.offset.dx + Math.round(((hand.x - base.x) * width) / step) * step
-      this.change.dy = this.offset.dy + Math.round(((hand.y - base.y) * height) / step) * step
+      this.move(hand, width, height, step)
     } else if (mode === 'rotate') {
       this.turn += angleDelta(hand.angle - this.previous)
       this.previous = hand.angle

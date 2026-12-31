@@ -111,6 +111,10 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'parent',
           'tick',
         ) ||
+        (b.type === 'moveSelection' &&
+          exact(b, 'type token step') &&
+          id(b.token) &&
+          [1, 2, 4, 8].includes(b.step)) ||
         (b.type === 'apply' && exact(b, 'type tx') && id(b.tx)) ||
         (b.type === 'compact' && exact(b, 'type compact') && typeof b.compact === 'boolean') ||
         (b.type === 'mode' && exact(b, 'type mode axis step') && options(b)) ||
@@ -123,6 +127,12 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         ['active', 'ready', 'tracking'].every((k) => typeof b[k] === 'boolean') &&
         typeof b.hint === 'string' &&
         between(b.progress, 0, 1) &&
+        (b.moveAction === undefined ||
+          (obj(b.moveAction) &&
+            exact(b.moveAction, 'name token parent') &&
+            typeof b.moveAction.name === 'string' &&
+            typeof b.moveAction.parent === 'boolean' &&
+            id(b.moveAction.token))) &&
         geometry(b.target) &&
         typeof b.target.name === 'string' &&
         typeof b.target.type === 'string' &&

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import { framePump } from '../controller/frames'
+import { pinch, fingers } from '../controller/examples'
 import assert from 'node:assert/strict'
 import { Calibration, Tracker, type Detection, type Observed } from '../controller/tracking'
 
@@ -279,6 +280,111 @@ test('Щипок удерживается в зоне гистерезиса и 
   assert.equal(when(0.34, 300), 'pinch')
   assert.equal(when(0.47, 450), 'point')
   assert.equal(when(0.3, 600), 'point')
+})
+
+// Подаём в трекер те же 21 точку, которые видит пользователь на подсказках.
+// Меняем только масштаб, положение в кадре и сторону ладони.
+function example(points: number[][], side = 'Right', shift = 0): Detection {
+  return {
+    score: 0.96,
+    side,
+    points: points.map(([x, y]) => ({
+      x: (640 + (side === 'Right' ? -1 : 1) * (x - 60) * 3 - shift) / 1280,
+      y: (150 + y * 3) / 720,
+    })),
+  }
+}
+
+test('Все три кадра подсказки перемещения распознаются обеими руками', async () => {
+  const { Gesture } = await import('../shared/gesture')
+  for (const side of ['Left', 'Right']) {
+    const tracker = new Tracker()
+    const gesture = new Gesture()
+    let time = 0
+    const input = (points: number[][], shift: number) => {
+      const h = detect(tracker, example(points, side, shift), time).hand
+      gesture.update({ hands: [h], time }, 'move', 1, 1280, 720)
+      time += 40
+      return h.pose
+    }
+    for (let n = 0; n < 8; n++) assert.equal(input(pinch, 0), 'pinch')
+    assert.equal(gesture.phase, 'drag')
+    assert.equal(gesture.change.dx, 0)
+    for (let n = 1; n <= 8; n++) assert.equal(input(pinch, n * 10), 'pinch')
+    assert.ok(gesture.change.dx > 60)
+    for (let n = 0; n < 8; n++) input(fingers, 80)
+    assert.equal(gesture.phase, 'review')
+    assert.equal(input(fingers, 80), 'point')
+  }
+})
+
+test('Согнутый указательный с видимым контактом за краем ладони остаётся щипком', () => {
+  for (const side of ['Left', 'Right']) {
+    const tracker = new Tracker()
+    const input = example(pinch, side)
+    input.points[8].y += 26 / 720
+    input.points[4] = { ...input.points[8] }
+    assert.equal(detect(tracker, input).hand.pose, 'pinch')
+    for (let t = 40; t < 500; t += 40) {
+      input.points.forEach((p) => {
+        p.x += 0.005
+      })
+      input.points[8].y += ((t % 80 ? 1 : -1) * 3) / 720
+      assert.equal(detect(tracker, input, t).hand.pose, 'pinch')
+    }
+  }
+})
+
+test('Короткий пропуск и единичный выброс не обрывают удержание в зоне 0,25–0,40', () => {
+  const tracker = new Tracker()
+  const input = hand()
+  fold(input, 12, 16, 20)
+  const at = (t: number, ratio: number) => {
+    input.points[4] = { x: input.points[8].x + (ratio * 120) / 1280, y: input.points[8].y }
+    return detect(tracker, input, t).hand.pose
+  }
+  assert.equal(at(0, 0.2), 'pinch')
+  assert.deepEqual(tracker.update([], 1280, 720, 40), [])
+  assert.equal(at(80, 0.33), 'pinch')
+  at(120, 0.49)
+  assert.equal(at(160, 0.3), 'pinch')
+  assert.equal(at(240, 0.7), 'point')
+  assert.equal(at(320, 0.3), 'point')
+})
+
+test('Неразличимое перекрытие не выдаёт ложный щипок и не стирает свежий порог отпускания', () => {
+  const tracker = new Tracker()
+  const at = (time: number, distance: number) => {
+    const input = hand()
+    fold(input, 16, 20)
+    input.points[4] = { x: input.points[8].x + (distance * 120) / 1280, y: input.points[8].y }
+    return detect(tracker, input, time).hand.pose
+  }
+  const overlap = hand()
+  fold(overlap, 8, 16, 20)
+  overlap.points[4] = { ...overlap.points[8] }
+  assert.equal(at(0, 0.15), 'pinch')
+  assert.equal(detect(tracker, overlap, 80).hand.pose, 'other')
+  assert.equal(at(160, 0.34), 'pinch')
+  assert.deepEqual(tracker.update([], 1280, 720, 200), [])
+  assert.notEqual(at(360, 0.34), 'pinch')
+})
+
+test('Кулак, смена руки и неоднозначные точки не наследуют удержанный щипок', () => {
+  const tracker = new Tracker()
+  const input = hand()
+  fold(input, 12, 16, 20)
+  input.points[4] = { ...input.points[8] }
+  assert.equal(detect(tracker, input).hand.pose, 'pinch')
+  const closed = hand()
+  fold(closed, 8, 12, 16, 20)
+  closed.points[4] = { ...closed.points[8] }
+  assert.equal(detect(tracker, closed, 140).hand.pose, 'fist')
+  input.points[4].x += (0.3 * 120) / 1280
+  assert.notEqual(detect(tracker, input, 220).hand.pose, 'pinch')
+  assert.deepEqual(tracker.update([input, input], 1280, 720, 260), [])
+  input.side = 'Left'
+  assert.notEqual(detect(tracker, input, 300).hand.pose, 'pinch')
 })
 
 test('Для выбора зеркальный кончик пальца покрывает весь viewport в активных 80% кадра', () => {

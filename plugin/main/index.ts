@@ -1,7 +1,7 @@
 import { HTTP_URL, receiver, encode } from '../../shared/protocol'
 import type { State, Command, Frame, Mode } from '../../shared/types'
 import { Gesture, prompts } from '../../shared/gesture'
-import { inspect, apply, capture, preview, isCurrent, type Snapshot } from './document'
+import { inspect, moveCandidate, apply, capture, preview, isCurrent, type Snapshot } from './document'
 import { Canvas } from './canvas'
 
 figma.showUI(__html__, { width: 328, height: 480, themeColors: true })
@@ -55,8 +55,34 @@ function clear(wait = false) {
   state.tx = undefined
   state.preview = undefined
 }
+let shortcut: { key: string; token: number } | undefined
+let actionNumber = 0
+function updateMoveAction() {
+  const candidate =
+    state.ready && !busy && !snap && (state.mode !== 'move' || state.target.reason)
+      ? moveCandidate()
+      : undefined
+  if (!candidate || (state.mode === 'move' && candidate.node.id === candidate.source)) {
+    state.moveAction = shortcut = undefined
+    return
+  }
+  const { node, source } = candidate
+  const key = JSON.stringify([
+    figma.currentPage.id,
+    selectionVersion,
+    state.mode,
+    source,
+    node.id,
+    node.name,
+    state.active,
+  ])
+  if (shortcut?.key !== key) shortcut = { key, token: ++actionNumber }
+  state.moveAction = { token: shortcut.token, name: node.name, parent: node.id !== source }
+  return node
+}
 function render() {
   if (!uiLoaded) return
+  updateMoveAction()
   if (state.mode === 'select') canvas.sync()
   state.map = state.mode === 'select' ? canvas.map : undefined
   state.hint = (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
@@ -135,6 +161,7 @@ function frame(m: Frame) {
   }
   const b = figma.viewport.bounds
   const kind = gesture.update(m, state.mode, state.step, b.width, b.height, snap?.target.box.width)
+  if (kind === 'regrip') state.tx = undefined
   if (kind === 'uncertain') return
   if (kind === 'lost') {
     lose(false)
@@ -159,8 +186,12 @@ function frame(m: Frame) {
       // После нового захвата старый клик из очереди UI больше не действителен.
       if (next.changed) state.tx = ++approval
       else {
-        clear(true)
-        notice('Значение не изменилось. Повтори жест')
+        const move = state.mode === 'move'
+        clear(!move)
+        notice(
+          move ? 'Сначала удержи щипок. Двигай кисть после захвата' : 'Значение не изменилось. Повтори жест',
+          1300,
+        )
       }
     }
   }
@@ -251,6 +282,26 @@ async function handle(m: Command) {
       started = Date.now()
       refresh()
       break
+    case 'moveSelection': {
+      const node = updateMoveAction()
+      if (!node || m.token !== shortcut?.token) {
+        refresh()
+        break
+      }
+      clear()
+      notice()
+      if (node.id !== figma.currentPage.selection[0]?.id) figma.currentPage.selection = [node]
+      state.mode = 'move'
+      state.axis = 'all'
+      state.step = m.step
+      started = Date.now()
+      state.frameTime = undefined
+      state.tracking = false
+      last = 0
+      refresh()
+      state.active = !state.target.reason
+      break
+    }
     case 'start':
       if (!state.ready || busy || state.active) return
       refresh()
