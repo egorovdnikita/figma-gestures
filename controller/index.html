@@ -13,19 +13,38 @@
         <h1>Gesture Controls</h1>
         <span id="status" role="status">Нет связи</span>
       </header>
-      <section id="preview" aria-label="Зеркальное изображение камеры">
-        <video muted playsinline autoplay></video>
+      <section id="preview" aria-label="Жесты рук в зеркальном отображении">
+        <video muted playsinline autoplay hidden></video>
         <canvas width="1280" height="720" aria-hidden="true"></canvas>
         <div class="bounds" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div id="guide">
           <img src="/hand.svg" width="84" height="96" alt="" />
           <span id="placeholder">Камера выключена</span>
+          <span id="noHand" hidden>Покажи руку целиком</span>
         </div>
       </section>
       <div class="instruction">
         <p id="hint" aria-live="polite">Введи одноразовый код из плагина в Figma</p>
         <progress max="1" value="0" hidden aria-label="Удержание жеста"></progress>
       </div>
+      <section id="moveGuide" hidden aria-labelledby="moveTitle">
+        <h2 id="moveTitle">Как переместить слой</h2>
+        <p>Выдели слой в Figma. Выбери «Объект → Перемещение» и включи управление.</p>
+        <ol>
+          <li>
+            <canvas aria-hidden="true"></canvas><strong>Сделай щипок</strong>Соедини большой и указательный
+            пальцы на 0,2 с.
+          </li>
+          <li>
+            <canvas aria-hidden="true"></canvas><strong>Двигай кисть</strong>Держи пальцы вместе. Смотри на
+            сдвиг в панели Figma.
+          </li>
+          <li>
+            <canvas aria-hidden="true"></canvas><strong>Отпусти щипок</strong>Остальные пальцы согни. Нажми
+            «Применить» в Figma.
+          </li>
+        </ol>
+      </section>
       <form>
         <input
           type="text"

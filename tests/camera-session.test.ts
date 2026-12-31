@@ -41,7 +41,10 @@ class Vision {
   }
   stopped = false
   onmessage!: (e: { data: Result }) => void
-  postMessage() {}
+  messages: unknown[] = []
+  postMessage(m: unknown) {
+    this.messages.push(m)
+  }
   terminate() {
     this.stopped = true
   }
@@ -58,6 +61,7 @@ class Element {
   srcObject: unknown
   onclick!: () => void
   onsubmit!: (event: { preventDefault(): void }) => void
+  setAttribute() {}
   reportValidity() {
     return true
   }
@@ -93,6 +97,7 @@ test('Страница включает только видео после со�
     if (!elements.has(key)) elements.set(key, new Element())
     return elements.get(key)!
   }
+  let onVisibility: (() => void) | undefined
   const simulated = {
     window: {
       MediaStreamTrackProcessor: class {
@@ -104,7 +109,17 @@ test('Страница включает только видео после со�
       },
       onpagehide: null,
     },
-    document: { querySelector: get },
+    document: {
+      querySelector: get,
+      querySelectorAll: () => [],
+      hidden: false,
+      addEventListener: (name: string, listener: () => void) => {
+        if (name === 'visibilitychange') onVisibility = listener
+      },
+      removeEventListener: (name: string) => {
+        if (name === 'visibilitychange') onVisibility = undefined
+      },
+    },
     navigator: { mediaDevices },
     WebSocket: Socket,
     Worker: Vision,
@@ -154,13 +169,31 @@ test('Страница включает только видео после со�
     const result = { type: 'result', stage: 5, progress: 1, time: Date.now(), hands: [], points: [] } as const
     Vision.latest.deliver({ ...result, hands: [], points: [] })
     Vision.latest.deliver({ ...result, hands: [], points: [] })
-    assert.equal(get('#preview').hidden, true)
+    assert.equal(get('#preview').hidden, false)
+    assert.equal(get('video').hidden, true)
+    assert.equal(get('#moveGuide').hidden, false)
+    assert.equal(get('#noHand').hidden, false)
+    assert.equal(get('#toggle').textContent, 'Показать камеру')
+    assert.deepEqual(Vision.latest.messages, [{ preview: true }])
     assert.deepEqual(
       socket.sent.map((e) => e.type),
       ['pair', 'ready', 'frame', 'frame'],
     )
     get('#toggle').onclick()
+    assert.equal(get('video').hidden, false)
     assert.equal(get('#preview').hidden, false)
+    get('#toggle').onclick()
+    assert.equal(get('video').hidden, true)
+    assert.equal(get('#preview').hidden, false)
+    assert.deepEqual(Vision.latest.messages, [{ preview: true }])
+    simulated.document.hidden = true
+    onVisibility!()
+    assert.deepEqual(Vision.latest.messages.at(-1), { preview: false })
+    Vision.latest.deliver({ ...result, hands: [], points: [] })
+    assert.equal(socket.sent.at(-1)?.type, 'frame')
+    simulated.document.hidden = false
+    onVisibility!()
+    assert.deepEqual(Vision.latest.messages.at(-1), { preview: true })
     if (i === 0) get('#disconnect').onclick()
     else if (i === 1) socket.onclose()
     else {
@@ -173,6 +206,9 @@ test('Страница включает только видео после со�
     assert.ok(Vision.latest.stopped)
     assert.equal(socket.readyState, 3)
     assert.equal(get('video').srcObject, null)
+    assert.equal(onVisibility, undefined)
+    assert.equal(get('#moveGuide').hidden, true)
+    assert.equal(get('video').hidden, true)
     assert.equal(released, i + 2)
   }
   await t.test(

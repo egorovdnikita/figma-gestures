@@ -1,6 +1,8 @@
 import { WS_URL, encode, receiver } from '../shared/protocol'
 import type { FromCamera } from '../shared/types'
-import { prompts, type Point } from './tracking'
+import { prompts } from './tracking'
+import { handView } from './visual'
+import { drawExamples } from './examples'
 import type { Result } from './worker'
 import { framePump } from './frames'
 
@@ -21,8 +23,10 @@ const disconnect = document.querySelector<HTMLButtonElement>('#disconnect')!
 const video = document.querySelector('video')!
 const preview = document.querySelector<HTMLElement>('#preview')!
 const placeholder = document.querySelector<HTMLElement>('#placeholder')!
-const canvas = document.querySelector('canvas')!
-const ctx = canvas.getContext('2d')!
+const view = handView(document.querySelector<HTMLCanvasElement>('#preview canvas')!, video)
+const noHand = document.querySelector<HTMLElement>('#noHand')!
+const moveGuide = document.querySelector<HTMLElement>('#moveGuide')!
+const instruction = document.querySelector<HTMLElement>('.instruction')!
 const progress = document.querySelector('progress')!
 const broken = 'Связь прервана. Введи новый код из плагина'
 const unavailable = 'Камера недоступна. Проверь подключение и введи новый код'
@@ -38,36 +42,6 @@ function errorText(reason: unknown) {
       return 'Камера не найдена. Подключи её и введи новый код'
     default:
       return unavailable
-  }
-}
-
-function draw(groups: Point[][]) {
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.lineWidth = 4
-  ctx.strokeStyle = '#6ee3fe'
-  ctx.fillStyle = 'white'
-  for (const points of groups) {
-    ctx.beginPath()
-    for (const finger of [
-      [0, 1, 2, 3, 4],
-      [0, 5, 6, 7, 8],
-      [5, 9, 10, 11, 12],
-      [9, 13, 14, 15, 16],
-      [13, 17, 18, 19, 20],
-      [0, 17],
-    ]) {
-      finger.forEach((index, i) => {
-        const { x, y } = points[index]
-        if (i) ctx.lineTo(x * canvas.width, y * canvas.height)
-        else ctx.moveTo(x * canvas.width, y * canvas.height)
-      })
-    }
-    ctx.stroke()
-    for (const p of points) {
-      ctx.beginPath()
-      ctx.arc(p.x * canvas.width, p.y * canvas.height, 6, 0, Math.PI * 2)
-      ctx.fill()
-    }
   }
 }
 
@@ -98,9 +72,11 @@ function connect(pairCode: string) {
     if (status && socket.readyState === WebSocket.OPEN) socket.close(status)
     else socket.close()
     video.srcObject = null
-    draw([])
-    placeholder.hidden = guide.hidden = false
-    preview.hidden = false
+    document.removeEventListener('visibilitychange', visibility)
+    view.clear()
+    video.hidden = moveGuide.hidden = noHand.hidden = true
+    placeholder.hidden = guide.hidden = instruction.hidden = false
+    preview.dataset.ready = 'false'
     form.hidden = false
     reset.hidden = toggle.hidden = actions.hidden = progress.hidden = true
     statusLabel.textContent = 'Нет связи'
@@ -115,10 +91,15 @@ function connect(pairCode: string) {
     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192) return stop(broken)
     socket.send(encode(++seq, body))
   }
-  function showPreview(show: boolean) {
-    preview.hidden = !show
+  function showVideo(show: boolean) {
+    video.hidden = !show
     toggle.textContent = show ? 'Скрыть камеру' : 'Показать камеру'
-    worker?.postMessage({ preview: show })
+    toggle.setAttribute('aria-pressed', String(show))
+  }
+  function visibility() {
+    // В фоне трекер продолжает отправлять жесты. Точки для рисунка нужны только видимой вкладке.
+    if (document.hidden) view.clear()
+    worker?.postMessage({ preview: !document.hidden })
   }
   async function startVideo() {
     try {
@@ -137,10 +118,8 @@ function connect(pairCode: string) {
       const track = stream.getVideoTracks()[0]
       track.onended = () => stop(unavailable)
       const input = new TrackProcessor({ track, maxBufferSize: 1 }).readable
-      const { width, height } = track.getSettings()
-      canvas.width = width ?? 1280
-      canvas.height = height ?? 720
       video.srcObject = stream
+      showVideo(true)
       placeholder.hidden = true
       reset.hidden = false
       statusLabel.textContent = 'Калибровка'
@@ -167,6 +146,8 @@ function connect(pairCode: string) {
     } catch {
       return stop(missing)
     }
+    document.addEventListener('visibilitychange', visibility)
+    visibility()
     worker.onerror = () => stop(missing)
     worker.onmessage = ({ data }: MessageEvent<Result>) => {
       if (stopped) return
@@ -185,9 +166,9 @@ function connect(pairCode: string) {
       lastFrame = performance.now()
       void pump?.next()
       if (resetting) return
-      if (!preview.hidden && !document.hidden) {
-        guide.hidden = data.points.length > 0 || ready
-        draw(data.points)
+      if (!document.hidden) {
+        guide.hidden = data.points.length > 0
+        view.draw(data.points, data.hands, data.stage, data.time)
       }
       if (!ready) {
         if (stage !== data.stage) {
@@ -202,9 +183,11 @@ function connect(pairCode: string) {
         send({ type: 'ready' })
         if (stopped) return
         statusLabel.textContent = 'Камера включена'
-        showPreview(false)
-        toggle.hidden = false
-        reset.hidden = progress.hidden = guide.hidden = true
+        showVideo(false)
+        preview.dataset.ready = 'true'
+        toggle.hidden = noHand.hidden = moveGuide.hidden = false
+        reset.hidden = progress.hidden = instruction.hidden = true
+        drawExamples()
       }
       if (Date.now() - data.time < 200) send({ type: 'frame', time: data.time, hands: data.hands })
     }
@@ -241,7 +224,7 @@ function connect(pairCode: string) {
     worker.postMessage({ reset: true })
   }
   disconnect.onclick = () => stop()
-  toggle.onclick = () => showPreview(Boolean(preview.hidden))
+  toggle.onclick = () => showVideo(Boolean(video.hidden))
   code.value = ''
   start.disabled = true
   hint.dataset.error = 'no'
