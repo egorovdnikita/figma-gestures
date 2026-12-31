@@ -153,3 +153,21 @@ test(
     assert.equal((await panel.next()).type, 'error')
   },
 )
+test(
+  'Фоновая панель без JS-таймеров сохраняет код 119 с, после сопряжения проверка связи обязательна',
+  { timeout: 3000 },
+  async (t) => {
+    const { pair, panel, advance, check } = await fixture(t)
+    advance(119000)
+    check()
+    const peer = await pair()
+    assert.equal((await peer.next()).type, 'paired')
+    assert.equal((await panel.next()).type, 'paired')
+    check()
+    advance(4600)
+    peer.send({ type: 'ping' })
+    assert.equal((await peer.next()).type, 'pong')
+    check()
+    assert.equal((await peer.next()).type, 'error')
+  },
+)

@@ -87,7 +87,7 @@ export function connection(onSession: (session: Session) => void, onState: (stat
       write({ type: 'connect' })
       heartbeat = window.setInterval(() => {
         const now = Date.now()
-        if (now - lastPong >= 4000) return disconnect('Нет ответа от сервиса. Подключись заново.')
+        if (paired && now - lastPong >= 4000) return disconnect('Нет ответа от сервиса. Подключись заново.')
         if (paired && now - lastState >= 4000) return disconnect('Figma не отвечает. Перезапусти плагин.')
         if (now - lastState >= 900) send({ type: 'tick' })
         if (current.readyState === WebSocket.OPEN) write({ type: 'ping' })
@@ -108,7 +108,7 @@ export function connection(onSession: (session: Session) => void, onState: (stat
         case 'ready':
           if (message.type === 'paired') {
             paired = true
-            lastState = Date.now()
+            lastState = lastPong = Date.now()
           }
           onSession({ stage: message.type })
           send({ type: message.type })

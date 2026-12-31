@@ -89,7 +89,12 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
   function check() {
     const t = now()
     if (panel && code && t >= until) clear('Код истёк. Получи новый код в плагине.')
-    for (const p of peers) if (t - p.last > 4500) p.ws.terminate()
+    // Пока человек вводит код в Chrome, Desktop может замедлить таймеры iframe.
+    // До сопряжения нет камеры и команд. Код живёт до закрытия сокета или истечения срока.
+    for (const p of peers) {
+      if (p === panel && code) continue
+      if (t - p.last > 4500) p.ws.terminate()
+    }
   }
   const timer = setInterval(check, 500)
   server.once('close', () => clearInterval(timer))
@@ -153,6 +158,7 @@ export function makeBridge({ port = PORT, now = Date.now, log = console.log } = 
             return finish(p, 'Неверный код. Введи код из плагина ещё раз.')
           }
           camera = p
+          panel.last = now()
           code = ''
           send(panel, { type: 'paired' })
           log('Камера подключена. Калибровка')
