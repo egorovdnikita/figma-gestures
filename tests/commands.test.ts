@@ -73,7 +73,7 @@ async function scene() {
   }
   function choose(index: number, key = false) {
     const cols = key ? 7 : 3,
-      rows = key ? 6 : 3
+      rows = key ? 6 : h.state.palette?.menu === 'main' ? 4 : 3
     feed(7, hand('point', ((index % cols) + 0.5) / cols, (Math.floor(index / cols) + 0.5) / rows))
     assert.equal(h.state.palette?.index, index)
     feed(4, hand('pinch'))
@@ -366,9 +366,9 @@ test('Меню · после смены руки у края нельзя выб
   const { h, menu, feed, hand } = await scene()
   menu()
   feed(7, hand('point', 1, 1))
-  assert.equal(h.state.palette?.index, 8)
+  assert.equal(h.state.palette?.index, 11)
   feed(1, hand('point', 0, 1, 2))
-  assert.equal(h.state.palette?.index, 6)
+  assert.equal(h.state.palette?.index, 9)
   feed(3, hand('pinch', 0, 1, 2))
   assert.equal(h.state.palette?.menu, 'main')
   assert.equal(h.commits, 0)
@@ -377,7 +377,7 @@ test('Меню · после смены руки у края нельзя выб
 test('Меню · подсветка готовности соответствует удержанию, пропаже руки и переходу в клавиатуру', async () => {
   const { h, menu, feed, hand } = await scene()
   menu()
-  const aim = hand('point', 0.84, 0.5)
+  const aim = hand('point', 0.84, 0.375)
   feed(1, aim)
   assert.equal(h.state.palette?.index, 5)
   assert.equal(h.state.palette?.armed, undefined)

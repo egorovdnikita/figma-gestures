@@ -23,6 +23,12 @@ final class Server {
   let source: Source
   private var clients = [ObjectIdentifier: Client]()
   private var owner: Client?
+  private let speech = LocalSpeech()
+  private var voiceGeneration = 0
+  private func mute() {
+    voiceGeneration += 1
+    DispatchQueue.main.async { [speech] in speech.stop() }
+  }
   private let timer: DispatchSourceTimer
   var checkEditor: ((@escaping ([Double]) -> Void) -> Void)?
   var onAim: (Aim?, @escaping (Status) -> Void) -> Void = { _, _ in }
@@ -102,6 +108,7 @@ final class Server {
     if p.ended { return }
     p.ended = true
     if owner === p {
+      mute()
       owner = nil
       draw(nil)
       source.stop()
@@ -160,7 +167,23 @@ final class Server {
       guard p.running else { throw WireError.invalid }
       draw(value)
     case .pong: p.lastResponse = now()
+    case .mute: mute()
+    case .listen:
+      guard p.running else { throw WireError.invalid }
+      voiceGeneration += 1
+      let epoch = voiceGeneration
+      DispatchQueue.main.async { [weak self, weak p] in
+        self?.speech.listen { [weak self, weak p] message in
+          self?.queue.async { [weak self, weak p] in
+            guard let self, let p, p === self.owner, p.running, self.voiceGeneration == epoch else {
+              return
+            }
+            self.write(p, Data(message.utf8))
+          }
+        }
+      }
     case .stop:
+      mute()
       draw(nil)
       source.stop()
       p.streaming = false
@@ -180,6 +203,7 @@ final class Server {
           if s == .running { p.running = true }
           if s == .denied || s == .busy || s == .missing {
             self.draw(nil)
+            self.mute()
             self.source.stop()
             p.streaming = false
             p.running = false

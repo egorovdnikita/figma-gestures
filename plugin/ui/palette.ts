@@ -115,13 +115,38 @@ export function paletteView(p: Palette, s: State) {
   if (confirm) {
     el('confirmValue').textContent =
       p.content || (p.tool === 'undo' ? 'Последнее действие в Figma' : s.target.name || 'Текущий холст')
-    el('confirmChoice').textContent = label
+    const lesson = el('lesson')
+    lesson.hidden = !p.lesson
+    if (p.lesson) {
+      const l = p.lesson
+      lesson.dataset.step = String(l.step)
+      lesson.style.setProperty('--x', l.x * 100 + '%')
+      lesson.style.setProperty('--y', l.y * 100 + '%')
+      el('confirmValue').textContent =
+        l.step === 3 ? 'Тренировка завершена' : l.step + 1 + ' из 3 · файл не меняется'
+    }
+    const demo = el('gridDemo')
+    demo.hidden = !p.grid
+    if (p.grid) {
+      const { columns, count, gap } = p.grid
+      if (demo.childElementCount !== count)
+        demo.replaceChildren(...Array.from({ length: count }, () => document.createElement('i')))
+      demo.style.gridTemplateColumns = 'repeat(' + columns + ',1fr)'
+      demo.style.gridTemplateRows = 'repeat(' + Math.ceil(count / columns) + ',1fr)'
+      demo.style.gap = Math.min(14, Math.max(1, gap / 3), 65 / Math.ceil(count / columns)) + 'px'
+      el('confirmValue').textContent = count + ' слоёв · ' + columns + ' в ряд · ' + gap + ' px'
+    } else if (p.detail) el('confirmValue').textContent = p.detail
+    else if (p.number !== undefined) el('confirmValue').textContent = p.number + ' px'
+    else if (p.tool === 'listen') el('confirmValue').textContent = 'Например, «Отступы шестнадцать»'
+    el('confirmChoice').textContent = p.tool?.startsWith('slot') ? 'Привязать' : label
     el('swatch').hidden = !(p.tool! in colors)
     el('swatch').style.background = colors[p.tool as keyof typeof colors] || ''
   }
   if (drawing && s.map) place(p, s.map)
   if (grid.hidden) return
-  const key = [p.menu, p.phase, p.keyboard, p.upper].join('/')
+  grid.classList.toggle('expanded', p.menu === 'main' && !typing)
+  grid.style.setProperty('--dwell', String(p.progress))
+  const key = [p.menu, p.phase, p.keyboard, p.upper, p.labels?.join('|')].join('/')
   if (key !== last) {
     last = key
     grid.classList.toggle('keyboard', typing)
@@ -141,7 +166,12 @@ export function paletteView(p: Palette, s: State) {
           } else mark.append(menuIcon(tool))
           if (p.menu === 'main' && i >= 6) item.className = 'sectionLink'
           const title = document.createElement('span')
-          title.textContent = titles[tool]
+          title.textContent = p.labels?.[i] || titles[tool]
+          if (tool.startsWith('slot')) {
+            mark.hidden = true
+            item.className = 'token'
+            item.title = title.textContent
+          }
           item.append(mark, title)
         }
         return item

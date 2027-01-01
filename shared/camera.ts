@@ -9,8 +9,22 @@ const encoder = new TextEncoder(),
 export const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 export const unbase64 = (data: string) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 export type Control =
-  'start' | 'stop' | 'show' | 'hide' | 'pong' | 'clearAim' | `aim:${string}` | `hud:${string}`
+  | 'listen'
+  | 'mute'
+  | 'start'
+  | 'stop'
+  | 'show'
+  | 'hide'
+  | 'pong'
+  | 'clearAim'
+  | `aim:${string}`
+  | `hud:${string}`
 export const statuses = [
+  'speechRequest',
+  'speechListening',
+  'speechDenied',
+  'speechUnavailable',
+  'speechEmpty',
   'aimShown',
   'aimIdle',
   'aimInactive',
@@ -28,7 +42,7 @@ export const statuses = [
   'occupied',
   'probe',
 ] as const
-export type CameraStatus = (typeof statuses)[number]
+export type CameraStatus = (typeof statuses)[number] | `speech:${number}:${string}`
 export interface Sample {
   time: number
   width: number
@@ -108,6 +122,7 @@ export function authenticate(key: Uint8Array, hello: string) {
       if (data.byteLength > 200000 || data.byteLength <= 16) throw Error('size')
       const body = decoder.decode(chacha20poly1305(incoming, iv(++rx)).decrypt(new Uint8Array(data)))
       if ((statuses as readonly string[]).includes(body)) return body as CameraStatus
+      if (/^speech:\d{13}:[^\x00-\x1f]{1,160}$/.test(body)) return body as CameraStatus
       return observation(JSON.parse(body))
     },
   }

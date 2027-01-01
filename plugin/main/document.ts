@@ -683,10 +683,13 @@ export function liveMove(initial: Snapshot) {
       verify(expected, node)
       setPosition(box)
     },
-    finish() {
+    finish(onDrop?: (node: SceneNode) => void) {
       verify(expected, node)
       const changed = !same([node.x, node.y], [start.x, start.y])
-      if (changed) figma.commitUndo()
+      if (changed) {
+        onDrop?.(node)
+        figma.commitUndo()
+      }
       return changed
     },
     cancel() {

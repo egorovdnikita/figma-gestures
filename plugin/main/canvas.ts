@@ -265,6 +265,13 @@ export class Canvas {
       }
     }
   }
+  get candidate() {
+    return this.pointed?.candidate
+  }
+  get layers() {
+    this.sync()
+    return this.entries!
+  }
   parent() {
     const parent = parentOf(this.pointed?.candidate ?? figma.currentPage.selection[0])
     if (parent) figma.currentPage.selection = [parent]

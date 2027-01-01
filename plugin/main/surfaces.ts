@@ -9,9 +9,9 @@ export function surface(s: State) {
     case 'type':
       return { width: 576, height: 466 }
     case 'menu':
-      return { width: 456, height: 398 }
+      return { width: 456, height: s.palette.menu === 'main' ? 482 : 398 }
     case 'confirm':
-      return { width: 456, height: 236 }
+      return { width: 456, height: s.palette.grid || s.palette.lesson ? 332 : 236 }
     default:
       return { width: 352, height: 56 }
   }

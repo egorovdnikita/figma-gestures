@@ -1,9 +1,11 @@
 import { Hold } from '../../shared/handsFree'
 import { menus, shapes, letters, keyTools, type Item, type Palette } from '../../shared/commands'
 import type { Box, Frame, Hand } from '../../shared/types'
+import { catalog, initialNumber, numeric, type Options, type Resource } from './workshop'
+import { description, type Intent } from '../../shared/intent'
 import { toPage } from './canvas'
 
-const aim = 'Укажи на команду и сделай щипок. Кулак — выход'
+const aim = 'Задержи палец на команде. Кулак — выход'
 type Point = { x: number; y: number }
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 // Когда палец начинает сгибаться, оставляем небольшой запас у границы
@@ -20,7 +22,7 @@ function cell(n: number, count: number, previous?: number) {
 const pointText = 'Укажи, где начнётся текст'
 const openText = 'Раскрой ладонь, чтобы разместить'
 const openHand = 'Раскрой ладонь для записи. Кулак — отмена'
-export type Choice = { tool: Item; box?: Box; content: string }
+export type Choice = Options & { tool: Item; box?: Box; content: string }
 
 // Режимы меню изолированы от выбора, перетаскивания и обзора.
 // Исчезновение руки никогда не заменяет отпускание.
@@ -36,6 +38,120 @@ export class PaletteGesture {
   private latched = false
   private samples: Point[] = []
   constructor(readonly bounds: Box) {}
+  private dwell = new Hold()
+  private blockedCell?: number
+  private afterDwell?: Point
+  private resources: Resource[] = []
+  private page = 0
+  private load = 0
+  private demoStart?: Hand
+  private practice(hands: Hand[], time: number): 'cancel' | undefined {
+    const v = this.view,
+      l = v.lesson!,
+      h = hands[0]
+    v.progress = 0
+    if (hands.length !== 1 || h.id !== this.author) {
+      this.hold.reset()
+      this.demoStart = undefined
+      l.step = 0
+      l.x = 0.5
+      l.y = 0.5
+      if (hands.length === 1) this.author = h.id
+      return
+    }
+    if (h.pose === 'fist') {
+      if (this.hold.check('exit', time, 320)) return 'cancel' as const
+    } else if (l.step === 0) {
+      l.x = h.x
+      l.y = h.y
+      if (
+        this.hold.check(
+          h.pose === 'point' && Math.hypot(h.x - 0.5, h.y - 0.5) < 0.17 ? 'choose' : '',
+          time,
+          520,
+        )
+      )
+        l.step = 1
+    } else if (l.step === 1) {
+      if (this.hold.check(h.pose === 'pinch' ? 'grip' : '', time, 160)) {
+        this.demoStart = h
+        l.step = 2
+        l.x = l.y = 0.5
+      }
+    } else if (l.step === 2 && this.demoStart) {
+      if (h.pose === 'pinch') {
+        l.x = Math.max(0.1, Math.min(0.9, 0.5 + h.x - this.demoStart.x))
+        l.y = Math.max(0.15, Math.min(0.85, 0.5 + h.y - this.demoStart.y))
+      }
+      if (
+        this.hold.check(h.pose === 'open' && Math.hypot(l.x - 0.5, l.y - 0.5) > 0.06 ? 'open' : '', time, 160)
+      )
+        l.step = 3
+    } else if (l.step === 3 && this.hold.check('done', time, 1200)) return 'cancel' as const
+    v.progress = this.hold.progress
+  }
+  private adjust?: { y: number; value: number; id: number }
+  private spread?: { distance: number; gap: number; pair: string }
+  private options: Options = {}
+  private showResources() {
+    const start = this.page * 6
+    this.view.labels = Array.from({ length: 6 }, (_, i) => this.resources[start + i]?.label || '—')
+    this.view.detail = this.resources.length
+      ? 'Страница ' + (this.page + 1) + ' из ' + Math.ceil(this.resources.length / 6)
+      : 'Нет доступных токенов или стилей'
+  }
+  waitForHand(time: number) {
+    this.lastInput = time
+    this.spread = this.adjust = undefined
+    this.hold.reset()
+    this.release.reset()
+    this.view.progress = 0
+  }
+  voice(intent: Intent) {
+    const v = this.view
+    this.options = { intent }
+    v.tool = 'voice'
+    v.phase = 'confirm'
+    v.detail = description(intent)
+    if (intent.kind === 'grid') v.grid = { ...intent.grid }
+    v.hint = openHand
+  }
+  private adjustValue(hands: Hand[]) {
+    const v = this.view
+    if (v.grid && hands.length === 2 && hands.every((h) => h.pose === 'open')) {
+      const [a, b] = hands,
+        distance = Math.hypot(a.x - b.x, a.y - b.y),
+        pair = hands
+          .map((h) => h.id)
+          .sort()
+          .join()
+      if (this.spread?.pair !== pair) this.spread = { distance, gap: v.grid.gap, pair }
+      v.grid.gap = Math.max(
+        0,
+        Math.min(512, this.spread.gap + Math.round((distance - this.spread.distance) * 40) * 4),
+      )
+      this.author = 0
+      this.release.reset()
+      v.progress = 0
+      return true
+    }
+    this.spread = undefined
+    const h = hands[0]
+    if (v.number !== undefined && hands.length === 1 && h.pose === 'point') {
+      if (!this.adjust && Math.abs(h.y - 0.5) > 0.15) {
+        this.release.reset()
+        return true
+      }
+      if (this.adjust?.id !== h.id) this.adjust = { y: h.y, value: v.number, id: h.id }
+      v.number = Math.max(0, Math.min(1000, this.adjust.value + Math.round((this.adjust.y - h.y) * 80)))
+      this.author = h.id
+      this.release.reset()
+      v.progress = 0
+      return true
+    }
+    this.adjust = undefined
+    return false
+  }
   private suspend() {
     const v = this.view
     this.release.reset()
@@ -45,6 +161,8 @@ export class PaletteGesture {
     v.hint = 'Размер сохранён. Повтори щипок'
   }
   lost() {
+    this.dwell.reset()
+    this.spread = this.adjust = undefined
     this.resume.reset()
     this.view.suspended = undefined
     if (this.view.phase === 'place' && this.view.tool === 'text') this.view.hint = pointText
@@ -57,11 +175,17 @@ export class PaletteGesture {
     this.view.index = this.view.cursor = undefined
     if (this.view.phase === 'drag' || this.view.phase === 'confirm') {
       if (this.view.phase === 'drag') this.view.phase = 'place'
-      else if (this.view.tool === 'rename' || this.view.tool === 'edit') this.view.phase = 'type'
+      else if (this.view.tool === 'voice') {
+        this.view.tool = undefined
+        this.view.phase = 'menu'
+      } else if (this.view.tool === 'rename' || this.view.tool === 'edit') this.view.phase = 'type'
       else {
         this.view.phase = 'menu'
         this.view.tool = undefined
       }
+      this.options = {}
+      this.view.lesson = undefined
+      this.view.grid = this.view.number = this.view.detail = undefined
       this.view.draft = undefined
       this.view.hint = 'Жест прерван. Укажи снова'
       this.drag = undefined
@@ -70,16 +194,21 @@ export class PaletteGesture {
   }
   private pick(index: number) {
     const v = this.view
+    this.dwell.reset()
+    this.hold.reset()
+    v.armed = undefined
     v.cursor = undefined
     v.index = undefined
     v.progress = 0
     this.latched = true
+    this.blockedCell = undefined
+    this.afterDwell = undefined
     this.point = undefined
     this.samples = []
     if (v.phase === 'type') {
       const key = index < 35 ? letters[v.keyboard!][index] : keyTools[index - 35]
       const content = v.content || ''
-      v.hint = 'Укажи букву и сожми пальцы. Закончи на «Готово»'
+      v.hint = 'Задержи палец на букве. Закончи на «Готово»'
       if (key === 'Аа') v.upper = !v.upper
       else if (key === 'Язык') v.keyboard = v.keyboard === 'ru' ? 'en' : 'ru'
       else if (key === '123') v.keyboard = v.keyboard === 'num' ? 'ru' : 'num'
@@ -100,17 +229,70 @@ export class PaletteGesture {
       return
     }
     const tool = menus[v.menu][index]
-    if (tool === 'layers' || tool === 'canvas' || tool === 'fill' || tool === 'back') {
-      v.menu = tool === 'back' ? 'main' : tool
+    this.options = {}
+    v.detail = undefined
+    ++this.load
+    if (tool === 'back' || tool in menus) {
+      v.menu = tool === 'back' ? 'main' : (tool as Palette['menu'])
+      v.labels = undefined
       v.hint = aim
       return
+    }
+    if (v.menu === 'tokens') {
+      const version = this.load
+      v.menu = 'catalog'
+      this.page = 0
+      this.resources = []
+      this.showResources()
+      v.detail = 'Загружаю из файла…'
+      void catalog(tool)
+        .then((items) => {
+          if (this.load !== version) return
+          this.resources = items
+          this.showResources()
+        })
+        .catch((e) => {
+          if (this.load === version) v.detail = e.message || 'Не удалось загрузить'
+        })
+      return
+    }
+    if (v.menu === 'catalog') {
+      if (tool === 'previousPage' || tool === 'morePage') {
+        this.page = Math.max(
+          0,
+          Math.min(Math.ceil(this.resources.length / 6) - 1, this.page + (tool === 'morePage' ? 1 : -1)),
+        )
+        this.showResources()
+        return
+      }
+      const resource = this.resources[this.page * 6 + index]
+      if (!resource) {
+        this.showResources()
+        return
+      }
+      this.options.resource = resource
+      v.detail = resource.label
+    }
+    if (tool === 'practice') v.lesson = { step: 0, x: 0.5, y: 0.5 }
+    if (tool.startsWith('grid')) {
+      const count = Number(tool.slice(4)),
+        columns = count === 4 ? 2 : count === 12 ? 4 : Math.min(3, count)
+      v.grid = { count, columns, gap: 16 }
+    }
+    if (numeric(tool)) {
+      try {
+        v.number = initialNumber(tool)
+      } catch (e) {
+        v.detail = (e as Error).message
+        return
+      }
     }
     v.tool = tool
     if (tool === 'rename' || tool === 'edit' || tool === 'text') {
       v.phase = 'type'
       v.keyboard = 'ru'
       v.content = ''
-      v.hint = 'Укажи букву и сожми пальцы. Закончи на «Готово»'
+      v.hint = 'Задержи палец на букве. Закончи на «Готово»'
     } else if (shapes.some((s) => s === tool)) {
       v.phase = 'place'
       v.hint = 'Укажи место. Сделай щипок и растяни фигуру'
@@ -203,6 +385,8 @@ export class PaletteGesture {
     this.lastInput = time
     if (this.drag && time - this.drag.last > 2500) this.lost()
     const text = v.phase === 'place' && v.tool === 'text'
+    if (v.lesson) return this.practice(hands, time)
+    if (v.phase === 'confirm' && this.adjustValue(hands)) return
     if (hands.length !== 1) {
       if (text) this.lost()
       else if (this.drag) {
@@ -216,15 +400,25 @@ export class PaletteGesture {
     }
     const h = hands[0]
     if (h.pose === 'fist') {
+      this.dwell.reset()
       if (text) v.hint = 'Удержи кулак для отмены'
       if (this.drag) this.suspend()
-      else if (v.phase === 'confirm') this.lost()
+      else if (v.phase === 'confirm') {
+        this.author = -1
+      }
       this.release.reset()
       this.point = undefined
       v.cursor = v.index = undefined
       if (this.hold.check('exit' + h.id, time, 320)) return 'cancel'
       v.progress = this.hold.progress
       return
+    }
+    if (h.pose !== 'point') {
+      this.dwell.reset()
+      if (h.pose === 'open') {
+        this.blockedCell = undefined
+        this.afterDwell = undefined
+      }
     }
     if (text && h.pose !== 'point') return this.placeText(h, time)
     if (v.phase === 'drag' || v.phase === 'confirm') {
@@ -243,6 +437,7 @@ export class PaletteGesture {
         v.hint = 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
         return
       }
+      if (v.phase === 'confirm' && !this.author) this.author = h.id
       if (h.id !== this.author) {
         this.lost()
         return
@@ -262,8 +457,21 @@ export class PaletteGesture {
         if (this.drag && time - this.drag.last > 180) this.suspend()
         return
       }
-      if (this.release.check('open' + h.id, time, v.tool === 'undo' ? 650 : 160))
-        return { tool: v.tool!, box: v.draft, content: v.content || '' }
+      if (
+        this.release.check(
+          'open' + h.id,
+          time,
+          v.tool === 'undo' ? 650 : v.tool === 'voice' || v.grid ? 500 : 160,
+        )
+      )
+        return {
+          ...this.options,
+          tool: v.tool!,
+          box: v.draft,
+          content: v.content || '',
+          grid: v.grid,
+          number: v.number,
+        }
       v.progress = this.release.progress
       return
     }
@@ -284,7 +492,7 @@ export class PaletteGesture {
       let index = 0
       if (v.phase !== 'place') {
         const cols = v.phase === 'type' ? 7 : 3
-        const rows = v.phase === 'type' ? 6 : 3
+        const rows = v.phase === 'type' ? 6 : v.menu === 'main' ? 4 : 3
         const prev = this.point?.index
         const col = cell(p.x, cols, prev === undefined ? undefined : prev % cols)
         const row = cell(p.y, rows, prev === undefined ? undefined : Math.floor(prev / cols))
@@ -304,7 +512,25 @@ export class PaletteGesture {
         v.armed = true
         if (text) v.hint = openText
         v.progress = 0
-      } else v.progress = this.hold.progress
+        if (v.phase !== 'place') {
+          if (this.afterDwell && Math.hypot(this.afterDwell.x - h.x, this.afterDwell.y - h.y) > 0.066)
+            this.afterDwell = undefined
+          if (this.blockedCell !== index) this.blockedCell = undefined
+          if (this.blockedCell === undefined && !this.afterDwell) {
+            const chosen = this.dwell.check(h.id + '/' + index, time, v.phase === 'type' ? 550 : 650)
+            v.progress = this.dwell.progress
+            if (chosen) {
+              this.author = h.id
+              this.pick(index)
+              this.blockedCell = index
+              this.afterDwell = h
+            }
+          }
+        }
+      } else {
+        this.dwell.reset()
+        v.progress = this.hold.progress
+      }
       return
     }
     if (h.pose === 'pinch' && !this.latched && this.point?.id === h.id && time - this.point.at <= 350) {

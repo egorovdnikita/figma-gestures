@@ -22,6 +22,20 @@ func tests() throws {
     "zoom":1,"typeface":[],"original":[],"local":[],"selected":[],"radius":0,"children":[],
     "draft":[],"cursor":[],"shape": -1,"blocked":false,"dark":true
   ]
+  check(try Command.decode(Data("listen".utf8)) == .listen, "одна фраза")
+  check(try Command.decode(Data("mute".utf8)) == .mute, "отмена микрофона")
+  check((try? Command.decode(Data("listen:external".utf8))) == nil, "параметры речи запрещены")
+  var handles = sample
+  handles["marks"] = [[100,200,3]]
+  handles["hot"] = 3
+  handles["container"] = [1,2,340,128,0]
+  handles["insertion"] = [8,16,200,2,0]
+  let overlayPacket = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:handles))
+  guard case .aim(let target?) = try Command.decode(overlayPacket) else {fatalError()}
+  check(target.desktop?.hot == 3, "ручка интервала")
+  handles["marks"] = [[100,200,6]]
+  let badMarks = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:handles))
+  check((try? Command.decode(badMarks)) == nil, "неизвестная ручка")
   let packet = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:sample))
   guard case .aim(let value?) = try Command.decode(packet) else {fatalError()}
   check(value.presentation(at:stamp+200) == .live, "свежая схема")

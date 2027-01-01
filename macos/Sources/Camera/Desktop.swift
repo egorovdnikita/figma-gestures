@@ -7,9 +7,23 @@ struct Desktop: Decodable, Equatable {
   let mode, phase, index, shape: Int
   let aspect, progress, edge, step, before, value, zoom, radius: Double
   let hands: [[Double]]
+  let marks: [[Double]]?
+  let hot, rows: Int?
+  let container, insertion: [Double]?
 
   func validate() throws {
-    let arrays = [panel, measure, typeface, original, local, selected, children, draft, cursor]
+    let arrays = [
+      panel, measure, typeface, original, local, selected, children, draft, cursor, container ?? [],
+      insertion ?? [],
+    ]
+    guard (-1...5).contains(hot ?? -1), [3, 4].contains(rows ?? 3),
+      (marks ?? []).count <= 16,
+      (marks ?? []).allSatisfy({
+        $0.count == 3 && $0.allSatisfy({ $0.isFinite && abs($0) < 1e8 }) && (0...5).contains($0[2])
+          && $0[2].rounded() == $0[2]
+      }),
+      [container ?? [], insertion ?? []].allSatisfy({ $0.isEmpty || $0.count == 5 })
+    else { throw WireError.invalid }
     guard (0...8).contains(mode), (0...5).contains(phase), (-1...41).contains(index),
       (-1...5).contains(shape), hands.count <= 2, (0.1...10).contains(aspect),
       (0...1).contains(progress), (0...2500).contains(edge), (1...15).contains(step),
@@ -144,7 +158,10 @@ struct DesktopView {
       fill(CGRect(x: 0, y: 0, width: width, height: height), rgb(0, 0.20))
       c.restoreGState()
     }
-    if !dialog && !idle { preview() }
+    if !dialog && !idle {
+      preview()
+      targets()
+    }
     if !dialog && !placingText && idle && width >= 876
       && (numeric || d.phase >= 4 || !d.local.isEmpty)
     {
@@ -229,7 +246,7 @@ extension DesktopView {
         border(r, rgb(0x7ec5ff, 0.5), 4)
         if d.phase == 1 || d.phase == 2 {
           let cols = d.phase == 1 ? 3 : 7
-          let rows = d.phase == 1 ? 3 : 6
+          let rows = d.phase == 1 ? (d.rows ?? 3) : 6
           let cw = r.width / CGFloat(cols)
           let ch = r.height / CGFloat(rows)
           for i in 1..<cols {
@@ -332,7 +349,7 @@ extension DesktopView {
 extension DesktopView {
   func dock() {
     let place = d.phase >= 4
-    let actions = numeric || place
+    let actions = numeric || place || (d.hot ?? -1) >= 0
     let w: CGFloat = 568
     let h: CGFloat = 84
     let scale = min(1, (width - 24) / w)
@@ -390,9 +407,18 @@ extension DesktopView {
         if ready && d.progress > 0 {
           fill(CGRect(x: 202, y: 69, width: 174 * d.progress, height: 2), .white, 1)
         }
+      } else if let hot = d.hot, hot >= 0 {
+        let title = ["Перенос", "Размер", "Поворот", "Интервал", "Отступы", "Радиус"][hot]
+        item(
+          8, 176, ["pinch"], title,
+          d.preview
+            ? (hot == 2 ? "Поверни кисть" : hot >= 3 ? "Вверх или вниз" : "Веди кисть")
+            : "Сделай щипок", true)
+        item(190, 198, ["open"], "Сохранить", "Раскрой ладонь")
+        item(394, 166, ["fist"], "Отмена", "Сожми кулак")
       } else if choosing {
         item(8, 158, ["point"], "Навести", "Укажи на слой", !d.holding && !a.armed)
-        item(172, 172, ["pinch"], "Выбрать", "Короткий щипок", a.armed)
+        item(172, 172, ["point"], "Выбрать", "Задержи палец", a.armed)
         item(350, 210, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent)
         if d.holding { fill(CGRect(x: 358, y: 61, width: 194 * d.progress, height: 2), .white) }
       } else {
@@ -574,6 +600,41 @@ extension DesktopView {
       label(
         number(d.local[2]) + " × " + number(d.local[3]), w / 2 - 44, h + 22, 88, .white, 11, true,
         .center)
+    }
+  }
+
+  func targets() {
+    for (i, shape) in [d.container ?? [], d.insertion ?? []].enumerated() where shape.count == 5 {
+      c.saveGState()
+      c.translateBy(x: shape[0], y: shape[1])
+      c.rotate(by: shape[4] * .pi / 180)
+      let rect = CGRect(origin: .zero, size: shape.rect.size)
+      if i == 0 {
+        fill(rect, rgb(0x0C8CE9, 0.04))
+        border(rect, blue, 0, 2)
+      } else {
+        fill(rect, blue)
+        border(rect, blue, 0, 1)
+      }
+      c.restoreGState()
+    }
+    guard choosing else { return }
+    for mark in d.marks ?? [] {
+      let p = CGPoint(x: mark[0], y: mark[1])
+      let kind = Int(mark[2])
+      let hot = d.hot == kind && hypot(a.point.x - p.x, a.point.y - p.y) < 20
+      let color = kind == 3 || kind == 4 ? pink : blue
+      if hot { dot(p, 32, color.withAlphaComponent(0.2)) }
+      let size: CGFloat = kind == 1 ? 10 : 17
+      let box = CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)
+      let r: CGFloat = kind == 1 ? 2 : 8
+      fill(box, hot ? color : .white, r)
+      border(box, color, r, 1.5)
+      if kind != 1 {
+        label(
+          ["✥", "", "↻", "↕", "↔", "○"][kind], box.minX, p.y, size, hot ? .white : color, 12, true,
+          .center)
+      }
     }
   }
 

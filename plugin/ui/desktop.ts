@@ -82,6 +82,11 @@ export function desktopPacket(
   const data = {
     base,
     dark,
+    rows: p?.menu === 'main' ? 4 : 3,
+    marks: s.handles?.map(([x, y, k]) => [(x - b.x) * z, (y - b.y) * z, k]) ?? [],
+    hot: s.handle ?? -1,
+    container: toScreen(s.drop?.box),
+    insertion: toScreen(s.drop?.line),
     panel: box(d.panel),
     mode: modes.indexOf(s.mode),
     phase,
@@ -140,10 +145,12 @@ export function desktopUI(s: State, count: number, hint: string) {
           : 'Инструменты'
   if (modal && p) {
     icon(el('modalHead').firstElementChild!, p.phase)
-    set('dialogTitle', title)
+    set('dialogTitle', p.lesson ? 'Тренировка' : (p.phase === 'menu' && p.detail) || title)
+    el('modalFoot').style.setProperty('--done', String(p.progress))
     const [pose, action, note] = menuCue(p, count)
     set('nextAction', action)
-    set('nextNote', pose === 'pinch' ? 'Сделай щипок' : note)
+    el('nextAction').title = action
+    set('nextNote', pose === 'pinch' && !p.lesson ? 'Задержи палец или сделай щипок' : note)
     el('nextIcon').dataset.pose = pose
     return
   }
@@ -158,7 +165,7 @@ export function desktopUI(s: State, count: number, hint: string) {
           ? 'Выбран ' + name
           : 'Выбор слоя'
     if (m?.pointing && m.candidate)
-      subtitle = m.armed ? 'Короткий щипок выберет слой' : 'Задержи палец над слоем'
+      subtitle = m.candidate === name ? 'Наведи на ручку для правки' : 'Задержи палец для выбора'
     else if (s.hint.includes('родителя')) heading = 'Выбор родителя'
     else if (s.hint.includes('Отпусти')) subtitle = 'Отпусти щипок'
     else if (dParent(s)) subtitle = 'Два указательных выберут ' + dParent(s)
@@ -189,8 +196,27 @@ export function desktopUI(s: State, count: number, hint: string) {
           ? 'Сделай щипок в начальной точке'
           : 'Укажи первый угол на холсте'
   }
+  if (s.handle !== undefined) {
+    heading =
+      ['Перемещение', 'Размер', 'Поворот', 'Интервал', 'Отступы', 'Радиус'][s.handle] +
+      (s.preview ? ' · ' + s.preview.value : '')
+    subtitle = !s.preview
+      ? 'Захвати ручку щипком'
+      : !s.tracking
+        ? 'Верни щипок'
+        : s.handle === 2
+          ? 'Поверни кисть · ладонь сохранит'
+          : s.handle >= 3
+            ? 'Вверх или вниз · ладонь сохранит'
+            : 'Тяни · ладонь сохранит'
+  }
+  if (s.adding) {
+    heading = 'Выбрать ещё'
+    subtitle = 'Укажи на слои · ладонь завершит'
+  }
+  if (s.drop) heading = 'Внутри ' + s.drop.name + (s.drop.line ? ' · Auto Layout' : '')
   if (s.target.reason && !p) subtitle = s.target.reason
-  if (s.notice && !p) subtitle = s.notice
+  if (s.notice && !p && s.handle === undefined) subtitle = s.notice
   if (s.edgeRemaining) {
     heading = 'Верни руку в кадр'
     subtitle = hint

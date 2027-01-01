@@ -51,9 +51,19 @@ final class AimView: NSView {
     c.strokeEllipse(in: ring)
     c.setFillColor(blue)
     c.fillEllipse(in: ring.insetBy(dx: 6.5, dy: 6.5))
+    if let d = a.desktop, d.progress > 0 {
+      c.setLineWidth(3)
+      c.setStrokeColor(blue)
+      c.addArc(
+        center: p, radius: 14, startAngle: -CGFloat.pi / 2,
+        endAngle: -CGFloat.pi / 2 + CGFloat.pi * 2 * d.progress, clockwise: false)
+      c.strokePath()
+    }
+    if let hot = a.desktop?.hot, hot >= 0 { return }
     if a.armed && !a.target.isEmpty {
       let text = NSAttributedString(
-        string: "Щипок для выбора",
+        string: a.desktop == nil
+          ? "Щипок для выбора" : (a.desktop?.progress ?? 0) > 0 ? "Задержи палец" : "Выбрано",
         attributes: [
           .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white,
         ])

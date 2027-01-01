@@ -228,7 +228,7 @@ function pairing() {
         ]
       : [
           'Управляй прямо на холсте',
-          'Укажи на слой и сделай щипок для выбора. Чтобы открыть меню, покажи ладонь и указательный палец другой руки.',
+          'Задержи указатель над слоем. Чтобы открыть меню, покажи ладонь и указательный палец другой руки.',
         ]
   status(
     error
@@ -701,7 +701,17 @@ function render() {
     return
   }
   readout(state)
-  if (floating) desktopUI(state, handCount, get('hint').textContent || state.hint)
+  if (floating) {
+    desktopUI(state, handCount, get('hint').textContent || state.hint)
+    const voice = button('voice')
+    voice.disabled = !state.active || !!state.preview
+    voice.setAttribute('aria-pressed', String(!!state.listening))
+    voice.title = state.listening ? 'Остановить микрофон' : 'Голосовая команда · только на Mac'
+    if (state.listening || link.speechInfo()) {
+      text('toolTitle', state.listening ? 'Голос · одна команда' : 'Голос')
+      text('toolHint', link.speechInfo() || 'Включаю микрофон…')
+    }
+  }
 }
 
 const link = connection(
@@ -765,6 +775,7 @@ select('axis').onchange = () => {
   axis = select('axis').value as Axis
   setTool('padding')
 }
+button('voice').onclick = () => send({ type: state?.listening ? 'mute' : 'listen' })
 button('toolPause').onclick = () => {
   document.body.focus()
   send({ type: 'pause' })

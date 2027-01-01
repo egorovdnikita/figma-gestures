@@ -52,7 +52,7 @@ test('UI3 · девять инструментов и пять состояни�
     assert.equal(JSON.parse(packet.slice(4)).hands.length, 2)
   }
   for (const [phase, w, h] of [
-    ['menu', 456, 398],
+    ['menu', 456, 482],
     ['type', 576, 466],
     ['confirm', 456, 236],
     ['place', 352, 56],

@@ -1275,3 +1275,165 @@ body.intro #privacy {
 #quickStart span {
   margin-left: 6px;
 }
+body.compact #choices.expanded {
+  grid-template-rows: repeat(4, 1fr);
+}
+body.compact #choices .token span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-height: 48px;
+  overflow: hidden;
+  padding: 0 6px;
+}
+body.compact #choices.armed .chosen::before,
+#modalFoot::before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(var(--done, 0));
+  transition: transform 60ms linear;
+}
+body.compact #choices.armed .chosen::before {
+  background: white;
+  left: 6px;
+  right: 6px;
+  bottom: 4px;
+  transform: scaleX(var(--dwell, 0));
+}
+#modalFoot {
+  position: relative;
+}
+#modalFoot div,
+#modalHead strong,
+#toolInfo {
+  min-width: 0;
+}
+#modalHead strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#toolBar #voice[aria-pressed='true'] {
+  color: white;
+  background: var(--accent);
+}
+#gridDemo {
+  display: grid;
+  width: 208px;
+  height: 98px;
+  flex: none;
+}
+#gridDemo i {
+  background: var(--accent);
+  opacity: 0.55;
+  border-radius: 3px;
+}
+#gridDemo i:first-child {
+  opacity: 1;
+}
+#quickStart [data-pose='point'],
+#nextIcon[data-pose='point'] {
+  animation: guidePoint 1.8s ease-in-out infinite;
+}
+@keyframes guidePoint {
+  0%,
+  100% {
+    transform: translateY(2px);
+  }
+  35%,
+  75% {
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #quickStart [data-pose='point'],
+  #nextIcon[data-pose='point'] {
+    animation: none;
+  }
+}
+
+body.compact #commandBoard #confirmation:has(#gridDemo:not([hidden])) {
+  max-height: 210px;
+}
+#gridDemo[hidden] {
+  display: none;
+}
+#choices .token {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.compact #choices .token b[hidden] {
+  display: none;
+}
+body.compact #choices.expanded b,
+body.compact #choices .sectionLink b {
+  font-size: 18px;
+}
+#modalFoot strong,
+#modalFoot span {
+  max-width: 100%;
+}
+body.compact #commandBoard #confirmation:has(#lesson:not([hidden])) {
+  max-height: 210px;
+}
+#lesson {
+  position: relative;
+  width: 300px;
+  height: 106px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+#lesson i,
+#lesson b {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+#lesson i {
+  width: 82px;
+  height: 46px;
+  border-radius: 6px;
+  background: var(--accent);
+  opacity: 0.7;
+}
+#lesson b {
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+#lesson[data-step='0'] b,
+#lesson:is([data-step='2'], [data-step='3']) i {
+  left: var(--x);
+  top: var(--y);
+}
+#lesson:not([data-step='0']) i {
+  opacity: 1;
+}
+#lesson[data-step='1'] b {
+  animation: grasp 1.3s ease-in-out infinite;
+}
+#lesson:is([data-step='2'], [data-step='3']) b {
+  display: none;
+}
+#lesson[data-step='3'] i {
+  background: var(--ok);
+}
+@keyframes grasp {
+  0%,
+  100% {
+    scale: 1;
+  }
+  50% {
+    scale: 0.65;
+  }
+}

@@ -54,6 +54,8 @@ export type PinchRange = [number, number]
 export type Command =
   | {
       type:
+        | 'listen'
+        | 'mute'
         | 'connect'
         | 'disconnect'
         | 'paired'
@@ -69,6 +71,7 @@ export type Command =
         | 'hidden'
         | 'blur'
     }
+  | { type: 'speech'; phrase: string; time: number }
   | { type: 'apply'; tx: number }
   | { type: 'calibration'; range: PinchRange }
   | { type: 'moveSelection'; token: number; step: number }
@@ -87,6 +90,11 @@ export interface State {
   }
   type: 'state'
   palette?: import('./commands').Palette
+  handles?: number[][]
+  handle?: number
+  drop?: { name: string; box: Box; line?: Box }
+  adding?: boolean
+  listening?: boolean
   frameTime?: number
   handsFree?: boolean
   range?: PinchRange

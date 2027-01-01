@@ -1,3 +1,4 @@
+import { validGrid } from './intent'
 import { menus, titles, letters } from './commands'
 import { edgeGraceMs, modes, poses, type Command, type State, type PinchRange } from './types'
 export const PORT = 38471
@@ -68,6 +69,19 @@ function validPalette(p: Obj) {
   return (
     obj(p) &&
     Object.keys(menus).includes(p.menu) &&
+    (p.grid === undefined || (obj(p.grid) && validGrid(p.grid as import('./intent').Grid))) &&
+    (p.number === undefined || between(p.number, -100000, 100000)) &&
+    (p.detail === undefined || typeof p.detail === 'string') &&
+    (p.lesson === undefined ||
+      (obj(p.lesson) &&
+        Number.isInteger(p.lesson.step) &&
+        between(p.lesson.step, 0, 3) &&
+        between(p.lesson.x, 0, 1) &&
+        between(p.lesson.y, 0, 1))) &&
+    (p.labels === undefined ||
+      (Array.isArray(p.labels) &&
+        p.labels.length === 6 &&
+        p.labels.every((x: unknown) => typeof x === 'string'))) &&
     ['menu', 'place', 'drag', 'type', 'confirm'].includes(p.phase) &&
     typeof p.hint === 'string' &&
     between(p.progress, 0, 1) &&
@@ -75,7 +89,8 @@ function validPalette(p: Obj) {
     (p.armed === undefined ||
       (p.armed === true && p.cursor !== undefined && ['menu', 'type', 'place'].includes(p.phase))) &&
     (p.index === undefined ||
-      (Number.isInteger(p.index) && between(p.index, 0, p.phase === 'type' ? 41 : 8))) &&
+      (Number.isInteger(p.index) &&
+        between(p.index, 0, p.phase === 'type' ? 41 : p.menu === 'main' ? 11 : 8))) &&
     (p.cursor === undefined || (obj(p.cursor) && between(p.cursor.x, 0, 1) && between(p.cursor.y, 0, 1))) &&
     (p.suspended === undefined || (p.suspended === true && p.phase === 'drag' && !!p.draft)) &&
     (p.draft === undefined || box(p.draft)) &&
@@ -90,6 +105,8 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'main':
       return (
         plain(
+          'listen',
+          'mute',
           'connect',
           'disconnect',
           'paired',
@@ -105,6 +122,12 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'hidden',
           'blur',
         ) ||
+        (b.type === 'speech' &&
+          exact(b, 'type time phrase') &&
+          id(b.time) &&
+          typeof b.phrase === 'string' &&
+          b.phrase.length > 0 &&
+          b.phrase.length <= 160) ||
         (b.type === 'calibration' && exact(b, 'type range') && validRange(b.range)) ||
         (b.type === 'moveSelection' &&
           exact(b, 'type token step') &&
@@ -118,6 +141,25 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'ui':
       return (
         b.type === 'state' &&
+        (b.listening === undefined || typeof b.listening === 'boolean') &&
+        (b.adding === undefined || typeof b.adding === 'boolean') &&
+        (b.handle === undefined || (Number.isInteger(b.handle) && between(b.handle, 0, 5))) &&
+        (b.handles === undefined ||
+          (Array.isArray(b.handles) &&
+            b.handles.length <= 16 &&
+            b.handles.every(
+              (v: unknown) =>
+                Array.isArray(v) &&
+                v.length === 3 &&
+                v.every(Number.isFinite) &&
+                Number.isInteger(v[2]) &&
+                between(v[2], 0, 5),
+            ))) &&
+        (b.drop === undefined ||
+          (obj(b.drop) &&
+            box(b.drop.box) &&
+            typeof b.drop.name === 'string' &&
+            (b.drop.line === undefined || box(b.drop.line)))) &&
         (!b.desktop ||
           (box(b.desktop.viewport) &&
             box(b.desktop.panel) &&

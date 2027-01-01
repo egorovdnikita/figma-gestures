@@ -374,9 +374,11 @@ test('Все плитки и клавиши доступны в средней �
   for (const width of [1280, 960]) {
     for (const [cols, rows] of [
       [3, 3],
+      [3, 4],
       [7, 6],
     ]) {
       const palette = new PaletteGesture({ x: 0, y: 0, width: 800, height: 600 })
+      if (rows === 3) palette.view.menu = 'layout'
       if (cols === 7) Object.assign(palette.view, { phase: 'type', keyboard: 'ru', tool: 'text' })
       const tracker = new Tracker()
       let time = 0

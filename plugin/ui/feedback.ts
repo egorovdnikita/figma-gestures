@@ -22,6 +22,22 @@ export function keyLabel(p: Palette, i: number) {
 
 type Prompt = [Example, string, string]
 export function menuCue(p: Palette, hands: number): Prompt {
+  if (p.lesson) {
+    if (hands !== 1) return ['point', 'Оставь одну руку в кадре', 'Тренировка не меняет файл']
+    return (
+      [
+        ['point', 'Укажи на квадрат', 'Задержи палец внутри рамки'],
+        ['pinch', 'Захвати квадрат', 'Соедини два пальца'],
+        ['open', 'Сдвинь и отпусти', 'Веди щипок, затем раскрой ладонь'],
+        ['open', 'Получилось', 'Теперь попробуй на холсте'],
+      ] as Prompt[]
+    )[p.lesson.step]
+  }
+  if (p.phase === 'confirm' && p.grid) return ['open', 'Две ладони меняют шаг', 'Одна ладонь сохранит сетку']
+  if (p.phase === 'confirm' && p.number !== undefined)
+    return ['point', 'От центра вверх или вниз', 'Раскрой ладонь для записи']
+  if (p.phase === 'confirm' && p.tool === 'listen')
+    return ['open', 'Включить микрофон?', 'Одна команда · только на Mac']
   if (!hands) return ['point', 'Верни руку в кадр', 'Вытяни указательный палец, чтобы продолжить']
   if (hands > 1) return ['point', 'Оставь одну руку', 'Убери ладонь и вытяни указательный палец']
   if (p.phase === 'confirm')
@@ -45,9 +61,9 @@ export function menuCue(p: Palette, hands: number): Prompt {
       const action = p.index < 35 ? 'Ввести «' + label + '»' : label
       return ['pinch', action, 'Сделай щипок, затем вытяни палец']
     }
-    return ['point', 'Укажи на клавишу', 'Когда она станет синей, сделай щипок']
+    return ['point', 'Укажи на клавишу', 'Задержи палец до заполнения']
   }
   if (p.armed && p.index !== undefined)
-    return ['pinch', titles[menus[p.menu][p.index]], 'Сделай щипок, чтобы выбрать']
-  return ['point', 'Выбери команду', 'Веди кончик пальца внутри рамки']
+    return ['pinch', p.labels?.[p.index] || titles[menus[p.menu][p.index]], 'Сделай щипок, чтобы выбрать']
+  return ['point', 'Выбери команду', 'Задержи палец на плитке']
 }

@@ -1,0 +1,454 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { host } from './host'
+import { parseVoice } from '../shared/intent'
+import type { Hand } from '../shared/types'
+import { HandleDrag } from '../plugin/main/handles'
+import { relative } from '../plugin/main/nesting'
+const tick = () => new Promise(setImmediate)
+const hand = (pose: Hand['pose'], x = 0.5, y = 0.5, id = 1): Hand => ({
+  pose,
+  x,
+  y,
+  id,
+  spread: 0.3,
+  angle: 0,
+})
+async function start() {
+  let time = 1700000000000
+  const h = await host(() => time)
+  const { page, card, figma } = h
+  function container(obj: any) {
+    obj.insertChild = (i: number, n: any) => {
+      const old = n.parent
+      if (old) old.children = old.children.filter((c: any) => c !== n)
+      obj.children.splice(i, 0, n)
+      n.parent = obj
+    }
+    obj.appendChild = (n: any) => obj.insertChild(obj.children.length, n)
+    return obj
+  }
+  page.selection = [card]
+  container(page)
+  container(card)
+  Object.assign(card, {
+    absoluteTransform: [
+      [1, 0, 0],
+      [0, 1, 0],
+    ],
+    relativeTransform: [
+      [1, 0, 0],
+      [0, 1, 0],
+    ],
+    absoluteBoundingBox: { x: 0, y: 0, width: 160, height: 100 },
+    layoutPositioning: 'AUTO',
+  })
+  for (const c of card.children) Object.assign(c, { parent: card, layoutPositioning: 'AUTO' })
+  let serial = 0
+  function build(type: string) {
+    const node = container({
+      ...card,
+      id: 'n' + ++serial,
+      type,
+      layoutMode: 'NONE',
+      children: [],
+      fills: [],
+      parent: page,
+      resize(w: number, h: number) {
+        this.width = w
+        this.height = h
+      },
+      remove() {
+        this.parent.children = this.parent.children.filter((x: any) => x !== this)
+      },
+    })
+    page.children.push(node)
+    return node
+  }
+  Object.assign(figma, {
+    createFrame: () => build('FRAME'),
+    createRectangle: () => build('RECTANGLE'),
+    loadFontAsync: async () => {},
+    createText: () => build('TEXT'),
+  })
+  Object.assign(card, { clone: () => build('FRAME') })
+  for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
+  function feed(n: number, ...hands: Hand[]) {
+    for (let i = 0; i < n; i++) {
+      h.send({ type: 'frame', time: (time += 40), hands })
+      h.events.timer()
+    }
+  }
+  function partial(hand: Hand) {
+    h.send({ type: 'frame', time: (time += 40), hands: [hand], partial: true })
+    h.events.timer()
+  }
+  function menu() {
+    feed(16, hand('point'), hand('open', 0.7, 0.5, 2))
+    assert.equal(h.state.palette?.menu, 'main')
+  }
+  function choose(index: number, slow = false) {
+    const rows = h.state.palette?.menu === 'main' ? 4 : 3
+    feed(slow ? 23 : 7, hand('point', ((index % 3) + 0.5) / 3, (Math.floor(index / 3) + 0.5) / rows))
+    if (!slow) feed(3, hand('pinch'))
+  }
+  function say(phrase: string) {
+    h.send({ type: 'listen' })
+    h.send({ type: 'speech', phrase, time })
+  }
+  async function approve() {
+    feed(15, hand('open'))
+    await tick()
+  }
+  return { h, page, card, figma, build, feed, partial, menu, choose, say, approve }
+}
+test('Речь · словесные числа, команды с размером и ограничение числа копий', () => {
+  assert.deepEqual(parseVoice('Сделай сетку из шести карточек, по три в ряд, интервал двадцать четыре.'), {
+    kind: 'grid',
+    grid: { count: 6, columns: 3, gap: 24 },
+  })
+  assert.deepEqual(parseVoice('Создай прямоугольник триста двадцать на двести'), {
+    kind: 'rect',
+    width: 320,
+    height: 200,
+  })
+  assert.deepEqual(parseVoice('Сделай ещё три копии'), { kind: 'copies', value: 3 })
+  assert.deepEqual(parseVoice('Собери вертикальный автолейаут'), { kind: 'vertical' })
+  assert.deepEqual(parseVoice('Размер текста 24'), { kind: 'font', value: 24 })
+  for (const s of [
+    'удали всё',
+    'отступы -12',
+    'сетка 200 по 4',
+    'сетка 5 по 0',
+    'отступы 16 и радиус 10',
+    'прямоугольник 0 на 20',
+  ])
+    assert.equal(parseVoice(s), undefined)
+})
+test('Речь · только после явного запроса и ладони, один шаг отмены', async () => {
+  const { h, say, card, feed, approve } = await start()
+  h.send({ type: 'speech', phrase: 'Отступы 16', time: 1700000000000 })
+  assert.equal(!!h.state.palette, false)
+  say('Отступы шестнадцать')
+  assert.equal(h.state.palette?.detail, 'Отступы · 16 px')
+  feed(10)
+  feed(2, hand('open'))
+  assert.equal(h.commits, 0)
+  await approve()
+  assert.equal(h.commits, 1)
+  assert.deepEqual(
+    [card.paddingLeft, card.paddingTop, card.paddingBottom, card.paddingRight],
+    [16, 16, 16, 16],
+  )
+})
+test('Речь · потеря фокуса или привязка оставляет значения в покое', async () => {
+  for (const reason of ['blur', 'bound']) {
+    const { h, say, card, approve } = await start()
+    if (reason === 'bound') Object.assign(card, { boundVariables: { paddingTop: { id: 'x' } } })
+    say('Отступы 32')
+    if (reason === 'blur') h.send({ type: 'blur' })
+    await approve()
+    assert.equal(card.paddingLeft, 12)
+    assert.equal(h.commits, 0)
+  }
+})
+test('Вложенность · поворот родителя компенсируется без сдвига', () => {
+  assert.deepEqual(
+    relative(
+      [
+        [0, -1, 200],
+        [1, 0, 30],
+      ],
+      [
+        [1, 0, 170],
+        [0, 1, 50],
+      ],
+    ),
+    [
+      [0, 1, 20],
+      [-1, 0, 30],
+    ],
+  )
+})
+test('Вложенность · текст внутри глубокой рамки, сохранение координат', async () => {
+  const { h, card, build, menu, choose, feed, page, approve } = await start()
+  card.layoutMode = 'NONE'
+  const inner = build('FRAME')
+  Object.assign(inner, {
+    name: 'Inner',
+    absoluteTransform: [
+      [1, 0, 20],
+      [0, 1, 10],
+    ],
+    absoluteBoundingBox: { x: 20, y: 10, width: 100, height: 70 },
+    width: 100,
+    height: 70,
+  })
+  ;(card as any).appendChild(inner)
+  menu()
+  choose(5)
+  for (const index of [0, 41]) {
+    feed(7, hand('point', ((index % 7) + 0.5) / 7, (Math.floor(index / 7) + 0.5) / 6))
+    feed(3, hand('pinch'))
+  }
+  feed(8, hand('point', 0.06, 0.08))
+  assert.equal(h.state.drop?.name, 'Inner')
+  await approve()
+  assert.equal(page.selection[0].parent, inner)
+  assert.equal(page.selection[0].relativeTransform[0][2], 40)
+  assert.equal(page.selection[0].relativeTransform[1][2], 30)
+  assert.equal(h.commits, 1)
+})
+test('Вложенность · Auto Layout показывает место и вставляет фигуру между детьми', async () => {
+  const { h, card, menu, choose, feed, page, approve } = await start()
+  menu()
+  choose(1)
+  feed(7, hand('point', 0.02, 0.01))
+  feed(4, hand('pinch'))
+  assert.ok(h.state.drop?.line)
+  await approve()
+  assert.equal(h.commits, 1)
+  assert.equal(page.selection[0].parent, card)
+  assert.equal(card.children[1], page.selection[0])
+})
+test('Наведение · без щипка на плитке «Макет» и управлении отступами', async () => {
+  const { h, card, menu, choose, feed, approve } = await start()
+  menu()
+  choose(9, true)
+  assert.equal(h.state.palette?.menu, 'layout')
+  feed(5, hand('point', 0.48, 0.5))
+  choose(6, true)
+  assert.equal(h.state.palette?.menu, 'sides')
+  choose(0, true)
+  assert.equal(h.state.palette?.number, 12)
+  feed(4, hand('point', 0.4, 0.5))
+  feed(4, hand('point', 0.4, 0.45))
+  assert.equal(h.state.palette?.number, 16)
+  await approve()
+  assert.equal(card.paddingLeft, 16)
+  assert.equal(card.paddingRight, 20)
+  assert.equal(h.commits, 1)
+})
+test('Клавиатура · длительное наведение даёт один символ, после ухода можно повторить', async () => {
+  const { h, menu, choose, feed } = await start()
+  menu()
+  choose(5, true)
+  feed(65, hand('point', 0.05, 0.05))
+  assert.equal(h.state.palette?.content, 'й')
+  feed(6, hand('point', 0.5, 0.5))
+  feed(25, hand('point', 0.05, 0.05))
+  assert.equal(h.state.palette?.content, 'йй')
+})
+test('Сетка · исходный слой и пять копий с настройкой интервала двумя ладонями', async () => {
+  const { h, page, card, menu, choose, feed, approve } = await start()
+  menu()
+  choose(11)
+  choose(1)
+  assert.equal(h.state.palette?.grid?.count, 6)
+  feed(4, hand('open', 0.3), hand('open', 0.7, 0.5, 2))
+  feed(4, hand('open', 0.275), hand('open', 0.725, 0.5, 2))
+  assert.equal(h.state.palette?.grid?.gap, 24)
+  assert.equal(h.commits, 0)
+  await approve()
+  const grid = page.selection[0]
+  assert.equal(grid.layoutMode, 'HORIZONTAL')
+  assert.equal(grid.layoutWrap, 'WRAP')
+  assert.equal(grid.itemSpacing, 24)
+  assert.equal(grid.children.length, 6)
+  assert.equal(grid.children[0], card)
+  assert.equal(grid.width, 528)
+  assert.equal(h.commits, 1)
+})
+test('Токены · локальная переменная интервала привязывается только после подтверждения', async () => {
+  const { h, card, figma, menu, choose, approve } = await start()
+  const v = {
+    name: 'space/md',
+    id: 'v',
+    scopes: ['GAP'],
+    resolvedType: 'FLOAT',
+    resolveForConsumer: () => ({ value: 16 }),
+  }
+  Object.assign(figma, {
+    variables: { getLocalVariablesAsync: async () => [v], getVariableByIdAsync: async () => v },
+  })
+  const calls: string[] = []
+  Object.assign(card, { setBoundVariable: (k: string, v: any) => calls.push(k + v.id) })
+  menu()
+  choose(10)
+  choose(3)
+  await tick()
+  choose(0)
+  assert.equal(h.state.palette?.detail, 'space/md · 16')
+  assert.equal(calls.length, 0)
+  await approve()
+  assert.deepEqual(calls, ['itemSpacingv'])
+  assert.equal(h.commits, 1)
+})
+test('Ручка размера · одна рука, вторая не перехватывает правку', async () => {
+  const { h, feed, card, approve } = await start()
+  Object.assign(card, {
+    resize(w: number, h: number) {
+      card.width = w
+      card.height = h
+    },
+  })
+  feed(10, hand('point', 0.16, 0.2))
+  assert.equal(h.state.handle, 1)
+  feed(4, hand('pinch', 0.35, 0.4))
+  feed(8, hand('pinch', 0.39, 0.45), hand('pinch', 0.9, 0.6, 2))
+  assert.equal(h.state.mode, 'size')
+  assert.equal(h.state.preview?.box?.width, 240)
+  await approve()
+  assert.equal(h.commits, 1)
+  assert.equal(card.width, 240)
+})
+test('Ручка интервала · после потери ладонь не подтверждает, захват возобновляется без скачка', () => {
+  const drag = new HandleDrag({ kind: 3, mode: 'gap', x: 0, y: 0 }, hand('pinch'))
+  drag.update(hand('pinch', 0.5, 0.4), 100)
+  assert.equal(drag.change.delta, 9)
+  drag.lost()
+  for (let t = 120; t < 400; t += 40) assert.notEqual(drag.update(hand('open'), t), 'finish')
+  drag.update(hand('pinch', 0.1, 0.1), 450)
+  assert.equal(drag.change.delta, 9)
+})
+test('Выбор без щипка · задержка на слое и добавление соседа к выделению', async () => {
+  const { h, page, build, feed, menu, choose, card } = await start()
+  const b = build('RECTANGLE')
+  Object.assign(b, {
+    name: 'Tile',
+    absoluteTransform: [
+      [1, 0, 400],
+      [0, 1, 175],
+    ],
+    absoluteBoundingBox: { x: 400, y: 175, width: 160, height: 100 },
+  })
+  feed(25, hand('point', 0.42, 0.4))
+  assert.equal(page.selection[0], b)
+  h.events.selectionchange()
+  menu()
+  choose(9)
+  choose(7)
+  feed(5, hand('open'))
+  await tick()
+  assert.ok(h.state.adding)
+  feed(24, hand('point', 0.05, 0.05))
+  assert.equal(page.selection.length, 2)
+  assert.equal(page.selection[1], card)
+  feed(11, hand('open'))
+  assert.ok(!h.state.adding)
+  assert.equal(h.commits, 0)
+})
+test('Auto Layout · направление, выравнивание и перенос строк', async () => {
+  const { card, h, menu, choose, approve } = await start()
+  menu()
+  choose(9)
+  choose(0)
+  await approve()
+  assert.equal(card.layoutMode, 'HORIZONTAL')
+  menu()
+  choose(9)
+  choose(3)
+  choose(7)
+  await approve()
+  assert.equal(card.primaryAxisAlignItems, 'CENTER')
+  menu()
+  choose(9)
+  choose(5)
+  await approve()
+  assert.equal(card.layoutWrap, 'WRAP')
+  assert.equal(h.commits, 3)
+})
+test('Токены · локальный стиль заливки применяется к простому слою', async () => {
+  const { card, figma, h, menu, choose, approve } = await start()
+  const style = { type: 'PAINT', id: 'style', name: 'Surface/Light' }
+  Object.assign(figma, {
+    getLocalPaintStylesAsync: async () => [style],
+    getStyleByIdAsync: async () => style,
+  })
+  let value = ''
+  Object.assign(card, {
+    fills: [],
+    setFillStyleIdAsync: async (id: string) => {
+      value = id
+    },
+  })
+  menu()
+  choose(10)
+  choose(1)
+  await tick()
+  choose(0)
+  await approve()
+  assert.equal(value, 'style')
+  assert.equal(h.commits, 1)
+})
+test('Тренировка · захват, сдвиг и отпускание не редактируют файл', async () => {
+  const { h, page, card, feed, menu, choose } = await start()
+  menu()
+  choose(11)
+  choose(7)
+  feed(16, hand('point'))
+  assert.equal(h.state.palette?.lesson?.step, 1)
+  feed(6, hand('pinch'))
+  feed(6, hand('pinch', 0.8))
+  assert.equal(h.state.palette?.lesson?.step, 2)
+  feed(7, hand('open'))
+  assert.equal(h.state.palette?.lesson?.step, 3)
+  feed(33, hand('open'))
+  assert.equal(h.state.palette, undefined)
+  assert.equal(h.commits, 0)
+  assert.equal(page.selection[0], card)
+  assert.equal(card.x, 0)
+})
+test('Auto Layout · при отказе Figma соседние слои остаются в исходном порядке', async () => {
+  const { h, page, card, build, menu, choose, approve, figma } = await start()
+  const middle = build('RECTANGLE'),
+    last = build('RECTANGLE')
+  page.selection = [card, last]
+  Object.assign(figma, {
+    createFrame() {
+      const f = build('FRAME')
+      Object.defineProperty(f, 'layoutMode', {
+        get: () => 'NONE',
+        set: (v) => {
+          if (v === 'HORIZONTAL') throw Error('Отказ Figma')
+        },
+      })
+      return f
+    },
+  })
+  menu()
+  choose(9)
+  choose(0)
+  await approve()
+  assert.deepEqual(
+    page.children.map((c: any) => c.id),
+    [card.id, middle.id, last.id],
+  )
+  assert.equal(page.selection[0], card)
+  assert.equal(page.selection[1], last)
+  assert.equal(h.commits, 0)
+})
+
+test('Ручка размера · видимый щипок ведёт угол с обрезанным запястьем, неполная ладонь не завершает', async () => {
+  const { h, feed, partial } = await start()
+  feed(10, hand('point', 0.16, 0.2))
+  feed(4, hand('pinch', 0.35, 0.4))
+  for (let i = 0; i < 7; i++) partial(hand('pinch', 0.39, 0.45))
+  assert.equal(h.state.preview?.box?.width, 240)
+  for (let i = 0; i < 8; i++) partial(hand('open'))
+  assert.equal(h.commits, 0)
+  assert.equal(h.state.preview?.box?.width, 240)
+})
+test('Сетка · краткая потеря руки сохраняет схему и сбрасывает отсчёт подтверждения', async () => {
+  const { h, feed, menu, choose, approve } = await start()
+  menu()
+  choose(11)
+  choose(1)
+  feed(10, hand('open'))
+  feed(9)
+  feed(6, hand('open'))
+  assert.equal(h.state.palette?.grid?.count, 6)
+  assert.equal(h.commits, 0)
+  await approve()
+  assert.equal(h.commits, 1)
+})

@@ -41,6 +41,13 @@ export function connection(
     lastFrame = 0,
     lastStamp = 0,
     live = false
+  let voice = false
+  let speechHint = '',
+    speechUntil = 0
+  function speechMessage(value: string) {
+    speechHint = value
+    speechUntil = Date.now() + 4500
+  }
   let awaitingMain = false
   let aimStatus = 'нет указания'
   let aimCount = 0,
@@ -100,6 +107,8 @@ export function connection(
     socket.send(codec.seal(cmd) as Uint8Array<ArrayBuffer>)
   }
   function drop(error?: Issue) {
+    voice = false
+    speechHint = ''
     const old = socket
     if (old && live && old.readyState === WebSocket.OPEN)
       try {
@@ -132,6 +141,17 @@ export function connection(
       awaitingMain = false
       try {
         write('pong')
+      } catch {
+        return fail('lost')
+      }
+    }
+    const listen = !!s.listening && s.active && s.ready && stage === 'ready' && inEditor()
+    if (s.listening && !listen) send({ type: 'mute' })
+    if (voice !== listen) {
+      voice = listen
+      if (voice) speechMessage('')
+      try {
+        write(listen ? 'listen' : 'mute')
       } catch {
         return fail('lost')
       }
@@ -197,6 +217,30 @@ export function connection(
               aimLate: 'задержка',
             } as Record<string, string>
           )[m]
+          return
+        }
+        if (typeof m === 'string' && m.startsWith('speech')) {
+          if (!voice || stage !== 'ready' || !inEditor()) return
+          if (m === 'speechRequest' || m === 'speechListening') {
+            speechMessage(m === 'speechRequest' ? 'Разреши доступ в macOS' : 'Слушаю · «Отступы 16»')
+            return
+          }
+          if (m.startsWith('speech:')) {
+            const time = Number(m.slice(7, 20))
+            if (Math.abs(Date.now() - time) <= 1000) {
+              speechMessage('')
+              send({ type: 'speech', time, phrase: m.slice(21) })
+              return
+            }
+          }
+          speechMessage(
+            m === 'speechDenied'
+              ? 'Разреши речь и микрофон в macOS'
+              : m === 'speechUnavailable'
+                ? 'Локальная речь недоступна'
+                : 'Не расслышал. Повтори команду',
+          )
+          send({ type: 'mute' })
           return
         }
         if (m === 'probe') {
@@ -269,6 +313,7 @@ export function connection(
     restart,
     check,
     inEditor,
+    speechInfo: () => (voice || Date.now() < speechUntil ? speechHint : ''),
     aimInfo: () =>
       'отправлено ' +
       aimCount +

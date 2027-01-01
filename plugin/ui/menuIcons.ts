@@ -49,7 +49,46 @@ export function menuIcon(tool: Item) {
   svg.setAttribute('viewBox', '0 0 24 24')
   svg.setAttribute('aria-hidden', 'true')
   // Только статические пути из набора, без данных документа.
-  svg.innerHTML = paths[tool] || ''
+  const glyph: Partial<Record<Item, string>> = {
+    horizontal: '→',
+    vertical: '↓',
+    wrap: '↵',
+    wrapFrame: '▢',
+    layout: '⇥',
+    tokens: '◆',
+    repeat: '⧉',
+    alignment: '☰',
+    sizing: '↔',
+    multi: '＋',
+    sides: '↕',
+    startAlign: '⇤',
+    endAlign: '⇥',
+    topAlign: '↑',
+    bottomAlign: '↓',
+    centerAlign: '↔',
+    middleAlign: '↕',
+    between: '⇥ ⇤',
+    centerBoth: '⊹',
+    leftPad: '←',
+    rightPad: '→',
+    topPad: '↑',
+    bottomPad: '↓',
+    corners: '◜',
+    spacing: '↕',
+    padAll: '□',
+    previousPage: '←',
+    morePage: '→',
+    listen: '◉',
+    practice: '▷',
+  }
+  if (glyph[tool]) return glyph[tool]!
+  if (tool.startsWith('grid')) return tool.slice(4)
+  if (tool.startsWith('hug')) return '→←'
+  if (tool.startsWith('fixed')) return '↔'
+  if (tool.startsWith('fill') && tool !== 'fill') return '←→'
+  svg.innerHTML =
+    paths[tool] ||
+    paths[tool === 'typeStyle' || tool === 'fontToken' ? 'text' : tool.endsWith('Style') ? 'layers' : 'fill']!
 
   return svg
 }

@@ -52,10 +52,12 @@ struct Wire {
   }
 }
 enum Command: Equatable {
-  case start, stop, show, hide, pong
+  case start, stop, show, hide, pong, listen, mute
   case aim(Aim?)
   static func decode(_ bytes: Data) throws -> Command {
     switch String(decoding: bytes, as: UTF8.self) {
+    case "listen": return .listen
+    case "mute": return .mute
     case "start": return .start
     case "stop": return .stop
     case "show": return .show

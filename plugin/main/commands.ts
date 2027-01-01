@@ -1,7 +1,9 @@
 import { colors, shapes, titles, type Item, type Shape } from '../../shared/commands'
 import type { Box } from '../../shared/types'
 import { eligible } from './document'
-import { parentOf } from './canvas'
+import { parentOf, scene } from './canvas'
+import { destination, put } from './nesting'
+import { basis } from './geometry'
 
 function target() {
   const selection = figma.currentPage.selection
@@ -23,7 +25,11 @@ function create(tool: Shape, box: Box, content: string) {
   const page = figma.currentPage
   const selection = page.selection
   const base = shapeNames[tool]
-  const names = new Set(page.children.map((n) => n.name))
+  const dest = destination(scene(page, figma.viewport.bounds), {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+  })
+  const names = new Set((dest?.parent ?? page).children.map((n) => n.name))
   let i = 1
   while (names.has(base + ' ' + i)) i++
   const node =
@@ -54,9 +60,10 @@ function create(tool: Shape, box: Box, content: string) {
     node.name = base + ' ' + i
     node.x = box.x
     node.y = box.y
+    if (dest) put(node, dest, basis(box))
     page.selection = [node]
     figma.commitUndo()
-    return 'Создан слой ' + node.name
+    return 'Создан ' + node.name + (dest ? ' · ' + dest.parent.name : '')
   } catch (error) {
     node.remove()
     page.selection = selection
@@ -145,8 +152,8 @@ export async function perform(tool: Item, box: Box | undefined, content: string,
       return
     node.characters = content
   } else if (['front', 'rear', 'forward', 'backward'].includes(tool)) {
-    if (parent.type !== 'PAGE' && !(parent.type === 'FRAME' && parent.layoutMode === 'NONE'))
-      throw Error('Порядок доступен на странице и в свободном фрейме')
+    if (parent.type !== 'PAGE' && !(parent.type === 'FRAME' && parent.layoutMode !== 'GRID'))
+      throw Error('Выбери слой на странице или во фрейме')
     const siblings = parent.children
     const i = siblings.findIndex((n) => n.id === node.id)
     const index =
