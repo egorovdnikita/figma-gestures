@@ -73,6 +73,7 @@ export type Palette = {
   upper?: boolean
   content?: string
   draft?: Box
+  suspended?: true
   phase: 'menu' | 'place' | 'drag' | 'type' | 'confirm'
   hint: string
   progress: number

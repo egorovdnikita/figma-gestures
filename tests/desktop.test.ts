@@ -106,12 +106,27 @@ test('UI3 · центральное окно не прыгает при пано
   for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
   h.send({ type: 'compact', compact: true })
   for (let i = 0; i < 6; i++) {
+    // Figma отдаёт canvasSpace и viewport в разные моменты движения.
+    h.figma.viewport.bounds = {
+      x: i * 34.2,
+      y: -i * 0.9,
+      width: 1000 + (i % 2) * 0.8,
+      height: 500 - (i % 3) * 0.6,
+    }
     time += 32
     h.send({ type: 'frame', time, hands: [] })
   }
   assert.deepEqual(coords, [[324, 24]])
   assert.equal(h.state.desktop?.viewport.x, 330)
   assert.equal(h.state.desktop?.panel.height, 96)
+  assert.equal(h.state.desktop?.viewport.width, 1000)
+  h.figma.viewport.bounds = { x: 0, y: 0, width: 1200, height: 520 }
+  h.send({ type: 'frame', time: (time += 32), hands: [] })
+  assert.deepEqual(coords, [
+    [324, 24],
+    [424, 24],
+  ])
+  assert.equal(h.state.desktop?.viewport.width, 1200)
   h.send({ type: 'pause' })
   h.send({ type: 'compact', compact: false })
   assert.equal(h.state.desktop, undefined)

@@ -380,7 +380,13 @@ function route(m: Frame): Frame | undefined {
 function sameView(active: PaletteGesture) {
   const a = active.bounds,
     b = figma.viewport.bounds
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  const epsilon = 0.5 / figma.viewport.zoom
+  return (
+    Math.abs(a.x - b.x) <= epsilon &&
+    Math.abs(a.y - b.y) <= epsilon &&
+    Math.abs(a.width - b.width) <= epsilon &&
+    Math.abs(a.height - b.height) <= epsilon
+  )
 }
 function closeMenu(message?: string) {
   clear()
@@ -454,7 +460,11 @@ function commands(m: Frame & { partial?: true; edgeIds?: number[] }) {
     return true
   }
   if (m.partial || !m.hands.length) {
-    lose()
+    if (palette.view.phase === 'drag' || palette.view.phase === 'place') {
+      palette.update({ time: m.time, hands: [] })
+      state.tracking = false
+      last = m.time
+    } else lose()
     return true
   }
   last = m.time

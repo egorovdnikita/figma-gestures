@@ -27,13 +27,24 @@ export class PaletteGesture {
   private hold = new Hold()
   private release = new Hold()
   private point?: { id: number; at: number; index: number; cursor: Point }
-  private drag?: { id: number; start: Point; grip: Point; last: number }
+  private drag?: { start: Point; grip: Point; last: number; delta: Point; stretched: boolean; trail: Point[] }
+  private resume = new Hold()
   private author = 0
   private lastInput = 0
   private latched = false
   private samples: Point[] = []
   constructor(readonly bounds: Box) {}
+  private suspend() {
+    const v = this.view
+    this.release.reset()
+    this.resume.reset()
+    v.progress = 0
+    v.suspended = true
+    v.hint = 'Размер сохранён. Повтори щипок'
+  }
   lost() {
+    this.resume.reset()
+    this.view.suspended = undefined
     this.hold.reset()
     this.release.reset()
     this.point = undefined
@@ -109,7 +120,17 @@ export class PaletteGesture {
     const v = this.view
     const p = this.point!
     const start = toPage(this.bounds, p.cursor)
-    this.drag = { id: h.id, start, grip: { x: h.x, y: h.y }, last: time }
+    this.drag = {
+      start,
+      grip: { x: h.x, y: h.y },
+      last: time,
+      delta: { x: 0, y: 0 },
+      stretched: false,
+      trail: [],
+    }
+    this.point = undefined
+    this.samples = []
+    this.hold.reset()
     v.phase = 'drag'
     v.hint = v.tool === 'text' ? openHand : 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
     v.index = undefined
@@ -117,12 +138,22 @@ export class PaletteGesture {
     this.move(h)
   }
   private move(h: Hand) {
-    const { start, grip } = this.drag!
+    const drag = this.drag!
+    const { start, grip, trail } = drag
     const v = this.view
-    const dx = (h.x - grip.x) * this.bounds.width,
-      dy = (h.y - grip.y) * this.bounds.height
+    trail.push({ x: h.x - grip.x, y: h.y - grip.y })
+    if (trail.length > 3) trail.shift()
+    const median = (key: 'x' | 'y') =>
+      trail.map((p) => p[key]).sort((a, b) => a - b)[Math.floor((trail.length - 1) / 2)]
+    const x = median('x'),
+      y = median('y')
+    // После первого растягивания размер по умолчанию больше не включается.
+    if (!drag.stretched && Math.hypot(x, y) >= 0.013) drag.stretched = true
+    drag.delta = { x, y }
+    const dx = x * this.bounds.width,
+      dy = y * this.bounds.height
     const text = v.tool === 'text'
-    const fixed = text || Math.hypot(h.x - grip.x, h.y - grip.y) < 0.025
+    const fixed = text || !drag.stretched
     const width = fixed
       ? text
         ? Math.min(800, Math.max(28, (v.content?.length || 1) * 14))
@@ -150,13 +181,21 @@ export class PaletteGesture {
     v.armed = undefined
     if (this.lastInput && time - this.lastInput > 200) this.lost()
     this.lastInput = time
+    if (this.drag && time - this.drag.last > 2500) this.lost()
     if (hands.length !== 1) {
-      this.lost()
+      if (this.drag) {
+        this.hold.reset()
+        this.suspend()
+      } else if (v.phase === 'place' && hands.length === 0 && this.point && time - this.point.at <= 350) {
+        this.release.reset()
+        v.armed = true
+      } else this.lost()
       return
     }
     const h = hands[0]
     if (h.pose === 'fist') {
-      if (v.phase === 'drag' || v.phase === 'confirm') this.lost()
+      if (this.drag) this.suspend()
+      else if (v.phase === 'confirm') this.lost()
       this.release.reset()
       this.point = undefined
       v.cursor = v.index = undefined
@@ -165,6 +204,21 @@ export class PaletteGesture {
       return
     }
     if (v.phase === 'drag' || v.phase === 'confirm') {
+      this.hold.reset()
+      const drag = this.drag
+      if (drag && (v.suspended || h.id !== this.author)) {
+        if (!v.suspended) this.suspend()
+        if (!this.resume.check(h.pose === 'pinch' ? 'grip' + h.id : '', time, 120)) return
+        // Возврат на любом участке кадра. Новый щипок продолжает прежний размер,
+        // пропавшая кисть и открытая ладонь не подтверждают создание.
+        this.author = h.id
+        drag.grip = { x: h.x - drag.delta.x, y: h.y - drag.delta.y }
+        drag.trail = [drag.delta, drag.delta]
+        drag.last = time
+        v.suspended = undefined
+        v.hint = v.tool === 'text' ? openHand : 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
+        return
+      }
       if (h.id !== this.author) {
         this.lost()
         return
@@ -181,7 +235,7 @@ export class PaletteGesture {
       if (h.pose !== 'open') {
         this.release.reset()
         v.progress = 0
-        if (this.drag && time - this.drag.last > 180) this.lost()
+        if (this.drag && time - this.drag.last > 180) this.suspend()
         return
       }
       if (this.release.check('open' + h.id, time, v.tool === 'undo' ? 650 : 160))
@@ -225,6 +279,10 @@ export class PaletteGesture {
       this.author = h.id
       if (v.phase === 'place') this.place(h, time)
       else this.pick(this.point.index)
+      return
+    }
+    if (v.phase === 'place' && this.point?.id === h.id && time - this.point.at <= 350) {
+      v.armed = true
       return
     }
     if (h.pose !== 'other' || !this.point || time - this.point.at > 200) this.lost()

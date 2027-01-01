@@ -91,7 +91,7 @@ export function desktopPacket(
     armed: !!(p?.armed || s.map?.armed),
     point: !!aim,
     parent: !!d.parent,
-    holding: /об[ао]/.test(s.hint) && s.hint.includes('родител'),
+    holding: !!p?.suspended || (/об[ао]/.test(s.hint) && s.hint.includes('родител')),
     progress: s.progress,
     edge: s.edgeRemaining ?? 0,
     step: s.step,
@@ -171,9 +171,12 @@ export function desktopUI(s: State, count: number, hint: string) {
   }
   if (p) {
     heading = p.tool === 'text' ? 'Размещение текста' : p.tool ? titles[p.tool] : 'Создание'
-    subtitle =
-      p.phase === 'drag'
-        ? 'Раскрой ладонь, чтобы создать'
+    subtitle = p.suspended
+      ? 'Повтори щипок для продолжения'
+      : p.phase === 'drag'
+        ? p.tool === 'text'
+          ? 'Раскрой ладонь, чтобы создать'
+          : 'Тяни для размера · ладонь создаёт'
         : p.armed
           ? 'Сделай щипок в нужном месте'
           : 'Укажи место на холсте'

@@ -17,19 +17,24 @@ export function surface(s: State) {
   }
 }
 
+let anchor: { x: number; y: number; width: number; height: number } | undefined
 let floating = false,
   placement = ''
 export function layout(s: State, compact?: boolean) {
   if (compact !== undefined) {
     floating = compact
+    anchor = undefined
     placement = ''
   }
   s.desktop = undefined
   if (!floating && compact === undefined) return
   const size = floating ? surface(s) : s.ready ? panelSize : launchSize
   const { bounds: b, zoom: z } = figma.viewport
-  const w = Math.round(b.width * z),
-    h = Math.round(b.height * z)
+  // Панорамирование и дробный масштаб меняют canvasSpace, но не границы окна.
+  const sameSize =
+    anchor && Math.abs(b.width * z - anchor.width) < 2 && Math.abs(b.height * z - anchor.height) < 2
+  const w = sameSize ? anchor!.width : Math.round(b.width * z),
+    h = sameSize ? anchor!.height : Math.round(b.height * z)
   const key = [size.width, size.height, w, h].join('/')
   if (placement !== key) {
     placement = key
@@ -44,13 +49,15 @@ export function layout(s: State, compact?: boolean) {
   try {
     const position = figma.ui.getPosition()
     const raw = viewportInWindow(b, z, position)
-    const viewport = { x: Math.round(raw.x), y: Math.round(raw.y), width: w, height: h }
+    if (!sameSize || !anchor) anchor = { x: Math.round(raw.x), y: Math.round(raw.y), width: w, height: h }
+    const viewport = anchor
     const panel = {
       x: position.windowSpace.x - viewport.x,
       y: position.windowSpace.y - viewport.y,
       width: size.width,
       height: size.height + 40,
     }
+    if (s.map?.viewport) s.map.viewport = viewport
     const selected = figma.currentPage.selection
     const node = selected.length === 1 ? selected[0] : undefined
     const selectedBox = node ? boundsOf(node) : undefined

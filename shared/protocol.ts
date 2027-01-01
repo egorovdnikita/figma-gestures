@@ -77,6 +77,7 @@ function validPalette(p: Obj) {
     (p.index === undefined ||
       (Number.isInteger(p.index) && between(p.index, 0, p.phase === 'type' ? 41 : 8))) &&
     (p.cursor === undefined || (obj(p.cursor) && between(p.cursor.x, 0, 1) && between(p.cursor.y, 0, 1))) &&
+    (p.suspended === undefined || (p.suspended === true && p.phase === 'drag' && !!p.draft)) &&
     (p.draft === undefined || box(p.draft)) &&
     (p.keyboard === undefined || Object.keys(letters).includes(p.keyboard)) &&
     (p.content === undefined || (typeof p.content === 'string' && p.content.length <= 512)) &&

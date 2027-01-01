@@ -154,10 +154,10 @@ extension DesktopView {
     let w: CGFloat = 256
     let h: CGFloat = 212
     let size = CGSize(width: w - 24, height: h - 80)
-    let shift = d.panel.rect.minX < w + 40 && d.panel.rect.maxX > 24 && d.panel.rect.minY < h + 32
-    let y = shift ? d.panel.rect.maxY + 12 : 24
+    let y: CGFloat = width < 944 && !dialog ? 132 : 24
     let scale = min(
-      1, max(0.38, (height - y - 178) / h), dialog ? max(0.38, (d.panel.rect.minX - 32) / w) : 1)
+      1, max(0.38, (height - y - 178) / h),
+      dialog ? max(0.38, ((width - d.panel[2]) / 2 - 32) / w) : 1)
     c.saveGState()
     c.translateBy(x: 24, y: y)
     c.scaleBy(x: scale, y: scale)
@@ -314,8 +314,8 @@ extension DesktopView {
   func dock() {
     let place = d.phase >= 4
     let actions = numeric || place
-    let w: CGFloat = actions ? 384 : 568
-    let h: CGFloat = actions ? 64 : 84
+    let w: CGFloat = 568
+    let h: CGFloat = 84
     let scale = min(1, (width - 24) / w)
     guard scale > 0 else { return }
     c.saveGState()
@@ -363,10 +363,15 @@ extension DesktopView {
         item(350, 210, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent)
         if d.holding { fill(CGRect(x: 358, y: 61, width: 194 * d.progress, height: 2), .white) }
       } else {
-        fill(CGRect(x: 208, y: 16, width: 1, height: 32), line)
+        fill(CGRect(x: 284, y: 18, width: 1, height: 48), line)
         if place {
-          item(8, 192, ["pinch"], "Выбрать место", "Сделай щипок", d.phase == 4 && d.armed)
-          item(217, 158, ["open"], "Создать слой", "Раскрой ладонь", d.phase == 5)
+          let locked = d.phase == 5 && d.holding
+          item(
+            8, 268, ["pinch"],
+            locked ? "Продолжить" : d.phase == 5 ? "Изменить размер" : "Выбрать место",
+            locked ? "Повтори щипок" : d.phase == 5 ? "Перемещай кисть" : "Сделай щипок",
+            locked || (d.phase == 4 && d.armed))
+          item(292, 268, ["open"], "Создать слой", "Раскрой ладонь", d.phase == 5 && !locked)
         } else {
           let edge = d.edge > 0
           let title =
@@ -375,9 +380,9 @@ extension DesktopView {
             : d.preview
               ? (d.valid ? "Сохранить " + number(d.value) + " px" : "Без изменений") : "Начать"
           item(
-            8, 192, [edge || !d.preview ? "two" : "open"], title,
+            8, 268, [edge || !d.preview ? "two" : "open"], title,
             edge ? "Верни два пальца" : d.preview ? "Раскрой ладонь" : "Два пальца")
-          item(217, 158, ["fist"], "Отменить", "Сожми кулак")
+          item(292, 268, ["fist"], "Отменить", "Сожми кулак")
         }
       }
     }
@@ -540,16 +545,34 @@ extension DesktopView {
   }
 
   func placement() {
+    if width >= 876 {
+      let r = d.draft.rect
+      panel(width - 264, 24, 240, 92) {
+        label(
+          d.phase == 4
+            ? "Начало" : d.holding ? "Размер сохранён" : d.shape == 5 ? "Текст" : "Размер",
+          12, 20, 216, nil, 12, true)
+        fill(CGRect(x: 0, y: 40, width: 240, height: 1), line)
+        if d.phase == 4 {
+          label(
+            d.armed ? "Сделай щипок в этой точке" : "Укажи место на холсте", 12, 66, 216, muted, 12)
+        } else if d.shape == 5 {
+          label(d.holding ? "Повтори щипок" : "Веди кисть, чтобы сдвинуть", 12, 66, 216, muted, 12)
+        } else {
+          for i in 0..<2 {
+            let x = CGFloat(12 + i * 112)
+            fill(CGRect(x: x, y: 52, width: 104, height: 28), tile, 6)
+            label(i == 0 ? "W" : "H", x + 9, 66, 15, muted)
+            label(number((i == 0 ? r.width : r.height) / d.zoom), x + 26, 66, 74)
+          }
+        }
+      }
+    }
     if d.cursor.count == 2 {
       let p = CGPoint(x: d.cursor[0], y: d.cursor[1])
       dot(p, 16, .white)
       dot(p, 13, blue)
       dot(p, 6, .white)
-      let x = p.x + 182 < width ? p.x + 16 : p.x - 176
-      panel(max(4, x), max(8, min(height - 60, p.y - 23)), 160, 46) {
-        label("Разместить здесь", 12, 15, 140, nil, 12, true)
-        label(d.armed ? "Сделай щипок" : "Удержи палец", 12, 31, 136, muted)
-      }
     } else if !d.draft.isEmpty {
       let r = d.draft.rect
       let path: NSBezierPath
@@ -574,10 +597,7 @@ extension DesktopView {
       blue.setStroke()
       path.lineWidth = 1.5
       path.stroke()
-      let msg =
-        d.shape == 5 ? "Текст" : number(r.width / d.zoom) + " × " + number(r.height / d.zoom)
-      fill(CGRect(x: r.midX - 50, y: r.maxY + 8, width: 100, height: 24), blue, 5)
-      label(msg, r.midX - 48, r.maxY + 20, 96, .white, 11, true, .center)
+
     }
   }
 }

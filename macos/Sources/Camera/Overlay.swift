@@ -86,6 +86,8 @@ final class Overlay {
     return [rect.minX, rect.minY, rect.width, rect.height]
   }
   init() {
+    view.wantsLayer = true
+    view.layerContentsRedrawPolicy = .onSetNeedsDisplay
     panel.contentView = view
     panel.ignoresMouseEvents = true
     panel.isOpaque = false
