@@ -215,7 +215,7 @@ export class Canvas {
       }
     this.map.parent = !!parentOf(this.pointed?.candidate ?? page.selection[0])
   }
-  select({ hands, time }: Frame) {
+  select({ hands, time }: Frame, locked?: Point) {
     this.sync()
     const h = hands[0],
       map = this.map!
@@ -231,7 +231,7 @@ export class Canvas {
         this.since = time
       }
       this.progress = Math.min(1, (time - this.since) / 200)
-      map.pointer = toPage(map.bounds, h)
+      map.pointer = locked ? { x: locked.x, y: locked.y } : toPage(map.bounds, h)
       const item = hit(this.entries!, map.pointer)
       this.hint = item?.ambiguous
         ? 'Сложная форма. Выбери слой в Figma'

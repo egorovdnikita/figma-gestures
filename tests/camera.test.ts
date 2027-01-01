@@ -921,3 +921,78 @@ test('Размер · кисть постепенно уходит за боко
     assert.equal(h.commits, 0)
   }
 })
+
+test('Наведение · сгибание указательного не уводит цель до контакта, суставы продолжают двигаться', () => {
+  for (const width of [1280, 960]) {
+    const input = pointingAt(0.5, 0.36)
+    const tracker = new Tracker()
+    let time = 0
+    const next = () => tracker.update([input], width, 720, (time += 33))[0]
+    for (let i = 0; i < 9; i++) next()
+    const origin = next().hand
+    // Неподвижные костяшки, палец уходит вправо и вниз на пути к большому.
+    for (let i = 0; i < 7; i++) {
+      input.points[8].x += 4 / 1280
+      input.points[8].y += 5 / 720
+      input.points[4].y -= 5 / 720
+      const o = next()
+      assert.equal(o.hand.pose, 'point')
+      assert.ok(o.points[8].y > 0.36)
+      near(o.hand.x, origin.x)
+      near(o.hand.y, origin.y)
+    }
+    input.points[4] = { ...input.points[8] }
+    for (let i = 0; i < 4; i++) next()
+    const contact = next().hand
+    assert.equal(contact.pose, 'pinch')
+    assert.ok(Math.abs(contact.y - origin.y) > 0.05)
+  }
+})
+test('Наведение · перемещение всей руки и смена цели не задерживаются', () => {
+  const tracker = new Tracker(),
+    input = pointingAt(0.5, 0.36)
+  for (let i = 0; i < 9; i++) detect(tracker, input, i * 40)
+  for (const p of input.points) {
+    p.x += 0.04
+    p.y += 0.04
+  }
+  const o = detect(tracker, input, 360)
+  near(o.hand.x, (o.points[8].x - 0.26) / 0.48)
+  near(o.hand.y, (o.points[8].y - 0.14) / 0.44)
+})
+
+test('От суставов до панели · сведение пальцев сохраняет угол фигуры и букву у границы', async () => {
+  const { PaletteGesture } = await import('../plugin/main/palette')
+  for (const typing of [false, true]) {
+    const tracker = new Tracker()
+    const palette = new PaletteGesture({ x: 0, y: 0, width: 1000, height: 500 })
+    Object.assign(
+      palette.view,
+      typing
+        ? { phase: 'type', tool: 'text', keyboard: 'ru', content: '' }
+        : { phase: 'place', tool: 'rect' },
+    )
+    const input = pointingAt(0.26 + 0.48 * 0.45, 0.14 + 0.44 * 0.16)
+    let time = 0
+    function feed() {
+      const o = detect(tracker, input, (time += 33))
+      palette.update({ time, hands: [o.hand] })
+    }
+    for (let i = 0; i < 9; i++) feed()
+    for (let i = 0; i < 7; i++) {
+      input.points[8].x += 4 / 1280
+      input.points[8].y += 5 / 720
+      input.points[4].y -= 5 / 720
+      feed()
+    }
+    input.points[4] = { ...input.points[8] }
+    for (let i = 0; i < 5; i++) feed()
+    if (typing) assert.equal(palette.view.content, 'к')
+    else {
+      assert.equal(palette.view.draft?.x, 450)
+      assert.equal(palette.view.draft?.y, 80)
+      assert.equal(palette.view.draft?.width, 100)
+      assert.equal(palette.view.draft?.height, 100)
+    }
+  }
+})

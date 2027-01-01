@@ -84,7 +84,7 @@ export function desktopPacket(
     dark,
     rows: p?.menu === 'main' ? 4 : 3,
     marks: s.handles?.map(([x, y, k]) => [(x - b.x) * z, (y - b.y) * z, k]) ?? [],
-    hot: s.handle ?? -1,
+    hot: s.preview || s.progress === 1 ? (s.handle ?? -1) : -1,
     container: toScreen(s.drop?.box),
     insertion: toScreen(s.drop?.line),
     panel: box(d.panel),
@@ -201,7 +201,9 @@ export function desktopUI(s: State, count: number, hint: string) {
       ['Перемещение', 'Размер', 'Поворот', 'Интервал', 'Отступы', 'Радиус'][s.handle] +
       (s.preview ? ' · ' + s.preview.value : '')
     subtitle = !s.preview
-      ? 'Захвати ручку щипком'
+      ? s.progress === 1
+        ? 'Цель закреплена · щипок'
+        : 'Задержи палец на ручке'
       : !s.tracking
         ? 'Верни щипок'
         : s.handle === 2
@@ -210,6 +212,7 @@ export function desktopUI(s: State, count: number, hint: string) {
             ? 'Вверх или вниз · ладонь сохранит'
             : 'Тяни · ладонь сохранит'
   }
+  if (s.hint === 'Укажи на ручку заново') subtitle = s.hint
   if (s.adding) {
     heading = 'Выбрать ещё'
     subtitle = 'Укажи на слои · ладонь завершит'
@@ -223,7 +226,7 @@ export function desktopUI(s: State, count: number, hint: string) {
   }
   if (!s.active) {
     heading = s.handsFree ? 'Жесты на паузе' : 'Камера включена · Пауза'
-    subtitle = s.handsFree ? 'Вернись в Figma, чтобы продолжить' : 'Покажи открытую ладонь'
+    subtitle = s.handsFree ? 'Вернись в окно Figma' : 'Покажи открытую ладонь'
   }
   set('toolTitle', heading)
   set('toolHint', subtitle)

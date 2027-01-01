@@ -94,6 +94,9 @@ let pairedAt = 0
 
 const dwell = new Hold()
 let hovered: Handle | undefined, direct: HandleDrag | undefined
+const gripDelay = 120
+let gripLast = 0,
+  gripView = ''
 let gripAt = 0,
   gripId = 0,
   anchorPoint: { x: number; y: number } | undefined
@@ -101,8 +104,44 @@ let adding = false
 function forgetPoint() {
   dwell.reset()
   hovered = undefined
-  gripAt = 0
+  gripAt = gripLast = 0
+  gripView = ''
   anchorPoint = undefined
+}
+function gripContext() {
+  const { bounds: b, zoom } = figma.viewport
+  return [figma.currentPage.selection[0]?.id, zoom, b.x, b.y, b.width, b.height].join('/')
+}
+function sameHandle(a: Handle, b: Handle) {
+  return a.kind === b.kind && a.x === b.x && a.y === b.y
+}
+function aimHandle(m: Frame) {
+  const h = m.hands[0]
+  if (h.pose !== 'point' || adding) return
+  const view = gripContext()
+  const points = controls()
+  const p = toPage(figma.viewport.bounds, h)
+  const previous = gripId === h.id && gripView === view ? hovered : undefined
+  const handle = nearest(points, p, previous)
+  if (previous && handle && sameHandle(previous, handle)) {
+    gripLast = m.time
+  } else if (
+    previous &&
+    gripLast - gripAt >= gripDelay &&
+    m.time - gripLast <= 180 &&
+    points.some((r) => sameHandle(r, previous)) &&
+    Math.hypot(previous.x - p.x, previous.y - p.y) * figma.viewport.zoom <= 100
+  ) {
+    // Короткий уход кончика при сгибании. Этот запас не продлевается
+    // новыми промахами и не даёт захватить ручку другой кистью.
+    return previous
+  } else {
+    hovered = handle
+    gripId = h.id
+    gripView = view
+    gripAt = gripLast = m.time
+  }
+  return hovered && gripLast - gripAt >= gripDelay ? hovered : undefined
 }
 function pointAt(m: Frame) {
   const h = m.hands[0],
@@ -110,16 +149,10 @@ function pointAt(m: Frame) {
   if (!p || h.pose !== 'point') return
   const selected = figma.currentPage.selection
   const candidate = canvas.candidate
-  const handle = adding ? undefined : nearest(controls(), p, hovered)
-  if (!handle || handle.kind !== hovered?.kind || h.id !== gripId) {
-    gripAt = m.time
-    gripId = h.id
-  }
-  hovered = handle
-  if (handle) {
+  if (hovered) {
     dwell.reset()
-    canvas.progress = Math.min(1, (m.time - gripAt) / 130)
-    canvas.hint = labels[handle.kind] + ' · Сделай щипок'
+    canvas.progress = Math.min(1, (gripLast - gripAt) / gripDelay)
+    canvas.hint = labels[hovered.kind] + (canvas.progress === 1 ? ' · Сведи пальцы' : ' · Задержи палец')
     return
   }
   if (!candidate || selected.some((n) => n.id === candidate.id)) {
@@ -343,6 +376,7 @@ function fail(e: unknown) {
   render()
 }
 function lose(resetGesture = true) {
+  if (hovered) lastCommand = 'aimLost'
   forgetPoint()
   direct?.lost()
   menuHold.reset()
@@ -383,6 +417,20 @@ function route(m: Frame): Frame | undefined {
   const { hands, time } = m
   const [h] = hands
   autoHint = ''
+  // После сорванного захвата нельзя трактовать тот же щипок как
+  // самостоятельное перемещение выделенного слоя.
+  if (hovered && time - gripLast > 350) {
+    forgetPoint()
+    canvas.reset()
+    lastCommand = 'aimLost'
+  }
+  if (lastCommand === 'aimLost') {
+    if (hands.length === 1 && (h.pose === 'other' || h.pose === 'pinch')) {
+      autoHint = 'Укажи на ручку заново'
+      return
+    }
+    lastCommand = ''
+  }
   // Жест, который уже был зажат при возвращении в окно, не начинает правку.
   if (lastCommand === 'wake') {
     if (!hands.every((x) => x.pose === 'open' || x.pose === 'point')) {
@@ -509,13 +557,16 @@ function route(m: Frame): Frame | undefined {
     if (
       hovered &&
       gripId === h.id &&
-      pointedAt - gripAt >= 120 &&
-      controls().some((r) => r.kind === hovered!.kind && r.x === hovered!.x && r.y === hovered!.y)
+      gripLast - gripAt >= gripDelay &&
+      time - gripLast <= 350 &&
+      gripView === gripContext() &&
+      controls().some((r) => sameHandle(r, hovered!))
     ) {
       beginDirect(hovered, h, time)
       return
     }
-    canvas.select(m)
+    if (!hovered) canvas.select(m)
+    forgetPoint()
     pointedAt = 0
     lastCommand = 'pick'
     refresh()
@@ -792,7 +843,8 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
       canvas.browse(m, figma.viewport)
       state.target.value = Math.round(figma.viewport.zoom * 100) + '%'
     } else {
-      canvas.select(m)
+      const locked = state.handsFree ? aimHandle(m) : undefined
+      canvas.select(m, locked)
       if (state.handsFree) pointAt(m)
     }
     last = m.time

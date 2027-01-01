@@ -452,3 +452,51 @@ test('Сетка · краткая потеря руки сохраняет сх
   await approve()
   assert.equal(h.commits, 1)
 })
+
+test('Захват · кольцо держит угол при сгибании пальца, движение считают от щипка', async () => {
+  const { h, feed } = await start()
+  feed(9, hand('point', 0.154, 0.19))
+  assert.equal(h.state.handle, 1)
+  feed(4, hand('point', 0.11, 0.28))
+  assert.equal(h.state.handle, 1)
+  assert.deepEqual(h.state.map?.pointer, { x: 160, y: 100 })
+  feed(2, hand('other', 0.26, 0.4))
+  feed(3, hand('pinch', 0.35, 0.4))
+  assert.equal(h.state.mode, 'size')
+  assert.equal(h.state.preview?.box?.width, 160)
+  feed(4, hand('pinch', 0.39, 0.45))
+  assert.equal(h.state.preview?.box?.width, 240)
+  assert.equal(h.commits, 0)
+})
+test('Захват · можно перевести указатель на другую ручку или увести в пустое место', async () => {
+  const { h, feed } = await start()
+  feed(9, hand('point', 0.16, 0.2))
+  feed(12, hand('point', 0.024, 0.048))
+  assert.equal(h.state.handle, 5)
+  feed(10, hand('point', 0.5, 0.5))
+  assert.equal(h.state.handle, undefined)
+  feed(5, hand('pinch'))
+  assert.equal(h.state.preview, undefined)
+  assert.equal(h.commits, 0)
+})
+test('Захват · другая рука и изменение масштаба не подхватывают прежнюю ручку', async () => {
+  for (const reason of ['hand', 'zoom']) {
+    const { h, feed, figma } = await start()
+    feed(9, hand('point', 0.16, 0.2))
+    if (reason === 'zoom') figma.viewport.zoom = 2
+    feed(3, hand('pinch', 0.35, 0.4, reason === 'hand' ? 2 : 1))
+    assert.equal(h.state.preview, undefined, reason)
+    assert.equal(h.commits, 0)
+  }
+})
+
+test('Захват · просроченная ручка не превращает затянувшийся щипок в перенос', async () => {
+  const { h, feed, card } = await start()
+  feed(9, hand('point', 0.16, 0.2))
+  feed(10, hand('other'))
+  assert.equal(h.state.handle, undefined)
+  feed(8, hand('pinch'))
+  feed(4, hand('pinch', 0.6, 0.6))
+  assert.equal(h.state.preview, undefined)
+  assert.equal(card.x, 0)
+})

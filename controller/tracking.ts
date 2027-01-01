@@ -1,5 +1,6 @@
 import { edgeGraceMs, type Hand, type PinchRange } from '../shared/types'
 import { continueHand, type Continuation, type Fragment, type Visible } from './partial'
+import { Pointing } from './pointing'
 import { conflict } from './overlap'
 
 export type Point = { x: number; y: number }
@@ -165,6 +166,7 @@ export class Tracker {
   overlap = false
   edgeIds: number[] = []
   partials: Continuation[] = []
+  private pointing = new Pointing()
   private previousTime = -Infinity
   private tracks = new Map<string, Track>()
   private contact?: { id: number; peer: number; since: number; last: number; frames: number }
@@ -345,6 +347,7 @@ export class Tracker {
       }
     }
     this.checkSecondPinch(observed, candidate, at)
+    this.pointing.update(input.length === 1 && !this.overlap ? observed[0] : undefined, width, height, at)
     if (continuous && !this.overlap && !duplicate && this.calibration.ready) {
       for (const { side, points } of fragments) {
         const prior = this.tracks.get(side)
