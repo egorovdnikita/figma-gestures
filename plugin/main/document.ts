@@ -98,8 +98,10 @@ function checkOperation(n: Editable, mode: Mode, axis: Axis): string | undefined
       const reason = checkOperation(n, 'padding', 'all')
       if (reason) return reason
       if (!n.children.some(inFlow)) return 'Внутри Hug нужен видимый слой в потоке'
-      const { min, max } = hugBounds(n)
-      if (min > 0 || max < 0 || (min === 0 && max === 0)) return 'Размер ограничен отступами и Min / Max'
+      const blocked = scaleReason(n)
+      if (blocked) return blocked
+      const { min, max } = scaleLimits(n)
+      if (min > 1 || max < 1 || (min === 1 && max === 1)) return 'Размер ограничен значениями Min / Max'
       return
     }
     if (n.layoutSizingHorizontal !== 'FIXED' || n.layoutSizingVertical !== 'FIXED')
@@ -209,21 +211,47 @@ function policy(node: Editable) {
   ])
 }
 
-// Для Hug изменяем одинаково каждый край, не затрагивая содержимое.
-function hugBounds(node: FrameNode) {
-  const values = padding.all.map((key) => node[key])
-  return {
-    values,
-    min: Math.max(
-      -Math.min(...values),
-      (Math.max(1, node.minWidth ?? 0) - node.width) / 2,
-      (Math.max(1, node.minHeight ?? 0) - node.height) / 2,
-    ),
-    max: Math.min(
-      ((node.maxWidth ?? Infinity) - node.width) / 2,
-      ((node.maxHeight ?? Infinity) - node.height) / 2,
-    ),
+// Scale затрагивает всё поддерево, в том числе скрытые слои.
+function* scaleLayers(root: SceneNode): Generator<SceneNode> {
+  yield root
+  if ('children' in root) {
+    for (const child of root.children) yield* scaleLayers(child)
   }
+}
+
+function scaleReason(root: FrameNode) {
+  for (const layer of scaleLayers(root)) {
+    if (layer.locked) return 'Внутри есть заблокированный слой'
+    if (['INSTANCE', 'COMPONENT', 'COMPONENT_SET'].includes(layer.type))
+      return 'Внутри есть компонент или экземпляр'
+    if (layer.type === 'TEXT' && layer.hasMissingFont) return 'Внутри есть текст с недоступным шрифтом'
+    if (
+      Object.keys(layer.boundVariables ?? {}).some(
+        (key) => !['fills', 'strokes', 'visible', 'opacity'].includes(key),
+      )
+    )
+      return VARIABLE
+  }
+}
+
+const bounds = ['minWidth', 'minHeight', 'maxWidth', 'maxHeight'] as const
+
+function scaleLimits(root: FrameNode) {
+  const limits = proportionalLimits(root)
+  // Ограничиваем также обратный Scale при откате. Figma принимает минимум 0,01.
+  limits.min = Math.max(0.01, limits.min)
+  limits.max = Math.min(100, limits.max)
+  for (const n of scaleLayers(root)) {
+    if (n.width > 0) {
+      limits.min = Math.max(limits.min, (n.minWidth ?? 0) / n.width)
+      limits.max = Math.min(limits.max, (n.maxWidth ?? Infinity) / n.width)
+    }
+    if (n.height > 0) {
+      limits.min = Math.max(limits.min, (n.minHeight ?? 0) / n.height)
+      limits.max = Math.min(limits.max, (n.maxHeight ?? Infinity) / n.height)
+    }
+  }
+  return limits
 }
 
 let serial = 0
@@ -240,7 +268,6 @@ export interface Snapshot {
   container: Transform
   values: number[]
   limits: { min: number; max: number }
-  hugResize?: ReturnType<typeof hugBounds>
   hugX: boolean
   hugY: boolean
   participants: number
@@ -257,7 +284,23 @@ function snapshot(mode: Mode, axis: Axis, tx: number, resolved?: Editable): Snap
   const container = parentTransform(node)
   const values = parameters(mode, axis).map((key) => read(node, key))
   const children = node.type === 'FRAME' ? node.children : []
+  const scaled =
+    mode === 'size' &&
+    node.type === 'FRAME' &&
+    node.layoutSizingHorizontal === 'HUG' &&
+    node.layoutSizingVertical === 'HUG'
+      ? node
+      : undefined
   const signature = JSON.stringify([
+    scaled &&
+      Array.from(scaleLayers(scaled), (layer) => [
+        layer.id,
+        boxOf(layer),
+        layer.boundVariables,
+        'layoutSizingHorizontal' in layer && layer.layoutSizingHorizontal,
+        'layoutSizingVertical' in layer && layer.layoutSizingVertical,
+        ...bounds.map((key) => layer[key]),
+      ]),
     target,
     matrix,
     container,
@@ -279,14 +322,7 @@ function snapshot(mode: Mode, axis: Axis, tx: number, resolved?: Editable): Snap
     container,
     values,
     signature,
-    limits: proportionalLimits(node),
-    hugResize:
-      mode === 'size' &&
-      node.type === 'FRAME' &&
-      node.layoutSizingHorizontal === 'HUG' &&
-      node.layoutSizingVertical === 'HUG'
-        ? hugBounds(node)
-        : undefined,
+    limits: scaled ? scaleLimits(scaled) : proportionalLimits(node),
     hugX: node.layoutSizingHorizontal === 'HUG',
     hugY: node.layoutSizingVertical === 'HUG',
     participants: children.filter(inFlow).length,
@@ -340,16 +376,17 @@ function propose(s: Snapshot, change: Change): Plan {
     box.angle = wrap((old.angle ?? 0) - angle)
     box.width = old.width * factor
     box.height = old.height * factor
-    if (s.hugResize) {
-      const { min, max, values } = s.hugResize
-      const requested = Math.round(((change.factor - 1) * Math.min(old.width, old.height)) / 4) * 2
-      const delta = Math.min(max, Math.max(min, requested))
-      result.paddingDelta = delta
-      if (requested !== delta) result.limit = requested < min ? 'min' : 'max'
-      plan.values = values.map((value) => value + delta)
-      box.width = old.width + 2 * delta
-      box.height = old.height + 2 * delta
-      result.children = children?.map((child) => ({ ...child, x: child.x + delta, y: child.y + delta }))
+    if (mode === 'size' && s.hugX && s.hugY) {
+      result.contentScale = factor
+      if (factor !== change.factor) result.limit = change.factor < factor ? 'min' : 'max'
+      result.radii = target.radii?.map((r) => r * factor)
+      result.children = children?.map((child) => ({
+        ...child,
+        x: child.x * factor,
+        y: child.y * factor,
+        width: child.width * factor,
+        height: child.height * factor,
+      }))
     }
     const transform = centered(matrix, old, box.width, box.height, angle)
     box.x = transform[0][2]
@@ -359,7 +396,7 @@ function propose(s: Snapshot, change: Change): Plan {
       mode === 'rotate'
         ? fmt(-(old.angle ?? 0)) + '° → ' + fmt(-box.angle) + '°'
         : size(old) + ' → ' + size(box) + ' px'
-    result.changed = s.hugResize ? result.paddingDelta !== 0 : factor !== 1 || angle !== 0
+    result.changed = factor !== 1 || angle !== 0
   } else if (mode === 'copy') {
     // Копия сдвигается на ширину проекции границ повёрнутого оригинала.
     box.x += Math.abs(matrix[0][0] * old.width) + Math.abs(matrix[0][1] * old.height) + 16
@@ -417,8 +454,7 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
   const box = plan.preview.box!
   if (plan.values) {
     const values = plan.values
-    const keys = s.hugResize ? padding.all : parameters(s.mode, s.axis)
-    keys.forEach((key, i) => {
+    parameters(s.mode, s.axis).forEach((key, i) => {
       edits.push({
         fields: [key],
         next: [values[i]],
@@ -429,9 +465,7 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
         },
       })
     })
-    if (!s.hugResize) return edits
-  }
-  if (plan.transform) {
+  } else if (plan.transform) {
     edits.push({
       fields: ['m00', 'm01', 'X', 'm10', 'm11', 'Y'],
       next: plan.transform.flat(),
@@ -444,7 +478,39 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
       },
     })
   } else {
-    if (s.mode === 'size' && !s.hugResize)
+    const factor = plan.preview.contentScale
+    if (factor !== undefined) {
+      // Один вызов Scale при отпускании. При ошибке сначала масштабируем
+      // обратно, затем восстанавливаем ограничения и исходный центр.
+      const old = s.target.box
+      const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.001, b * 0.000001)
+      edits.push({
+        fields: ['width', 'height'],
+        next: [box.width, box.height],
+        get: () => {
+          const w = node.width,
+            h = node.height
+          for (const b of [old, box]) if (near(w, b.width) && near(h, b.height)) return [b.width, b.height]
+          return [w, h]
+        },
+        set: ([w]) => node.rescale(w === old.width ? 1 / factor : factor),
+      })
+      // Figma автоматически масштабирует даже Min и Max. Сохраняем
+      // исходные значения на всех уровнях, включая вложенные фреймы.
+      for (const layer of scaleLayers(node))
+        for (const key of bounds) {
+          const value = layer[key]
+          if (value == null) continue
+          edits.push({
+            fields: [key],
+            next: [value],
+            get: () => [layer[key] ?? NaN],
+            set: ([v]) => {
+              layer[key] = v
+            },
+          })
+        }
+    } else if (s.mode === 'size')
       edits.push({
         fields: ['width', 'height'],
         next: [box.width, box.height],
@@ -548,8 +614,6 @@ export async function apply(s: Snapshot, change: Change, stillValid: () => boole
   if (edits.every((e) => same(e.before, e.next))) return
   try {
     for (const edit of edits) if (!same(edit.get(), edit.next)) edit.set(edit.next)
-    if (s.hugResize && !same([node.width, node.height], [plan.preview.box!.width, plan.preview.box!.height]))
-      throw new Error('Hug пересчитал размер иначе. Изменение отменено')
     if (edits.some((e) => !same(e.get(), e.next)) || guard !== policy(node)) throw new Error(MISMATCH)
     figma.commitUndo()
   } catch (error) {

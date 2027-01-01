@@ -42,16 +42,8 @@ export function cueFor(s: State, count: number, overlap: boolean, off: boolean, 
   if (s.mode === 'move') return s.preview ? ['move', 'Веди кисть со щипком'] : ['pinch', 'Соедини два пальца']
   if (s.mode === 'rotate' && !auto) return ['pinch', 'Поверни кисть со щипком']
   if (s.mode === 'rotate') return ['rotate', s.preview ? 'Поверни кисть со щипком' : 'Удержи щипок и ладонь']
-  if (s.mode === 'size' && s.preview?.paddingDelta !== undefined) {
-    const delta = s.preview.paddingDelta
-    return [
-      'size',
-      'Hug · отступы ' +
-        (delta > 0 ? '+' : delta < 0 ? '−' : '') +
-        Number(Math.abs(delta).toFixed(2)) +
-        ' px',
-    ]
-  }
+  if (s.mode === 'size' && s.preview?.contentScale !== undefined)
+    return ['size', 'Вместе с содержимым · ' + Math.round(s.preview.contentScale * 100) + '%']
   if (s.mode === 'size')
     return ['size', s.preview ? 'Меняй расстояние между кистями' : 'Задержи два щипка на месте']
   if (s.mode === 'copy')

@@ -599,24 +599,39 @@ test('Точность. Нулевой интервал показывает п�
 })
 
 for (const sign of [-1, 1])
-  test('Два щипка с ранним движением на Card сохраняют Hug и меняют отступы на ' + sign * 4, async () => {
+  test('Два щипка с ранним движением масштабируют Card и дочерние слои на ' + sign * 25 + '%', async () => {
     const { h, hold } = await setup()
     const c = h.card
     c.layoutSizingHorizontal = c.layoutSizingVertical = 'HUG'
-    Object.defineProperties(c, {
-      width: { get: () => 216 + c.paddingLeft + c.paddingRight },
-      height: { get: () => 180 + c.paddingTop + c.paddingBottom },
+    const scale = 1 + sign * 0.25
+    Object.assign(c, {
+      rescale(k: number) {
+        c.width *= k
+        c.height *= k
+        c.paddingTop *= k
+        c.itemSpacing *= k
+        for (const child of c.children) {
+          child.width *= k
+          child.height *= k
+        }
+      },
     })
     const grip = (n: number, d: number) => hold(n, hand('pinch', 0.5 - d), hand('pinch', 0.5 + d, 2))
     grip(3, 0.2)
-    grip(10, 0.2 + sign * 0.008)
-    assert.equal(h.state.preview?.paddingDelta, sign * 4)
-    assert.equal(c.width, 248)
+    grip(10, 0.2 * scale)
+    assert.equal(h.state.preview?.contentScale, scale)
+    assert.equal(h.state.preview?.children?.[0].width, 100 * scale)
+    assert.equal(c.width, 160)
+    assert.equal(c.children[0].width, 100)
     assert.equal(h.commits, 0)
     hold(6, open, hand('open', 0.7, 2))
     await new Promise(setImmediate)
     assert.equal(h.commits, 1, h.state.notice)
-    assert.deepEqual([c.width, c.height], [248 + sign * 8, 204 + sign * 8])
-    assert.deepEqual([c.x, c.y], [-sign * 4, -sign * 4])
+    assert.deepEqual([c.width, c.height], [160 * scale, 100 * scale])
+    assert.deepEqual(
+      [c.children[1].width, c.children[1].height, c.itemSpacing, c.paddingTop],
+      [100 * scale, 28 * scale, 12 * scale, 8 * scale],
+    )
+    assert.deepEqual([c.x, c.y], [-sign * 20, -sign * 12.5])
     assert.deepEqual([c.layoutSizingHorizontal, c.layoutSizingVertical], ['HUG', 'HUG'])
   })

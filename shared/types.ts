@@ -31,7 +31,7 @@ export type Target = {
 }
 export type Change = { dx: number; dy: number; factor: number; angle: number; delta: number }
 export type Preview = {
-  paddingDelta?: number
+  contentScale?: number
   limit?: 'min' | 'max'
   value: string
   box?: Box

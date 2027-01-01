@@ -107,7 +107,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         typeof b.target.type === 'string' &&
         (!b.preview ||
           (geometry(b.preview) &&
-            (b.preview.paddingDelta === undefined || Number.isFinite(b.preview.paddingDelta)) &&
+            (b.preview.contentScale === undefined || between(b.preview.contentScale,0.01,100)) &&
             (b.preview.limit === undefined || ['min', 'max'].includes(b.preview.limit)) &&
             typeof b.preview.value === 'string' &&
             typeof b.preview.changed === 'boolean')) &&

@@ -448,19 +448,20 @@ test('При ошибке во время сдвига после resize вос�
   assert.equal(api.commits, 0)
 })
 
-test('Hug сохраняет разницу между отступами, соблюдает ноль, Min / Max и привязки', () => {
+test('Масштаб Hug пропорционально меняет содержимое, учитывает Min / Max и привязки', () => {
   const { card } = fixture()
   card.layoutSizingHorizontal = card.layoutSizingVertical = 'HUG'
   const size = () => capture('size', 'all')
   const smaller = preview(size(), { ...change, factor: 0.1 })
-  assert.equal(smaller.limit, 'min')
-  assert.equal(smaller.paddingDelta, -8)
-  assert.equal(smaller.value, '160×100 → 144×84 px')
-  assert.equal(smaller.children?.[0].x, 4)
+  assert.equal(smaller.contentScale, 0.1)
+  assert.equal(smaller.value, '160×100 → 16×10 px')
+  assert.equal(smaller.children?.[0].x, 12 * 0.1)
+  assert.equal(smaller.children?.[1].height, 24 * 0.1)
+  assert.equal(smaller.radii?.[1], 0.5)
   card.minWidth = 152
   card.maxHeight = 112
-  assert.equal(preview(size(), { ...change, factor: 0.5 }).paddingDelta, -4)
-  assert.equal(preview(size(), { ...change, factor: 2 }).paddingDelta, 6)
+  assert.equal(preview(size(), { ...change, factor: 0.5 }).contentScale, 0.95)
+  assert.equal(preview(size(), { ...change, factor: 2 }).contentScale, 1.12)
   for (const key of [
     'width',
     'x',
@@ -479,17 +480,78 @@ test('Hug сохраняет разницу между отступами, со�
   assert.throws(size, /Перенос/)
 })
 
-test('При несовпадении рассчитанного размера Hug возвращаем отступы и положение без commitUndo', async () => {
+test('Вложенные привязки, блокировка и смена содержимого запрещают Scale', async () => {
+  const { card } = fixture()
+  card.layoutSizingHorizontal = card.layoutSizingVertical = 'HUG'
+  const nested = {
+    ...card.children[0],
+    id: 'deep',
+    locked: false,
+    boundVariables: {} as Record<string, unknown>,
+  }
+  Object.assign(card.children[0], { type: 'FRAME', children: [nested] })
+  const snap = capture('size', 'all')
+  nested.width += 1
+  assert.equal(isCurrent(snap), false)
+  nested.boundVariables.fontSize = {}
+  assert.throws(() => capture('size', 'all'), /переменной/)
+  nested.boundVariables = {}
+  nested.locked = true
+  assert.throws(() => capture('size', 'all'), /заблокированный/)
+})
+
+test('При отказе Figma после Scale восстанавливаются вложенные слои, ограничения и положение', async () => {
   const { card, api } = fixture()
   card.layoutSizingHorizontal = card.layoutSizingVertical = 'HUG'
+  card.minWidth = 80
+  const calls: number[] = []
+  Object.assign(card, {
+    rescale(k: number) {
+      calls.push(k)
+      card.width *= k
+      card.height *= k
+      card.minWidth! *= k
+      card.paddingTop *= k
+      card.children[0].width *= k
+    },
+  })
+  let y = card.y
+  Object.defineProperty(card, 'y', {
+    get: () => y,
+    set(v: number) {
+      y = v
+      if (v !== 70) throw Error('Отказ')
+    },
+  })
   await assert.rejects(
-    apply(capture('size', 'all'), { ...change, factor: 1.2 }, () => true),
-    /Hug/,
+    apply(capture('size', 'all'), { ...change, factor: 0.5 }, () => true),
+    /Отказ/,
   )
+  assert.deepEqual(calls, [0.5, 2])
   assert.deepEqual(
-    [card.paddingTop, card.paddingRight, card.paddingBottom, card.paddingLeft],
-    [8, 20, 16, 12],
+    [card.x, card.y, card.width, card.height, card.children[0].width, card.paddingTop, card.minWidth],
+    [50, 70, 160, 100, 128, 8, 80],
   )
-  assert.deepEqual([card.x, card.y], [50, 70])
   assert.equal(api.commits, 0)
+})
+
+test('Scale сохраняет исходные ограничения родителя и потомка и не вызывает resize', async () => {
+  const { card, api } = fixture()
+  card.layoutSizingHorizontal = card.layoutSizingVertical = 'HUG'
+  card.minWidth = 40
+  const child = Object.assign(card.children[0], { minWidth: 96 })
+  Object.assign(card, {
+    rescale(k: number) {
+      card.width *= k
+      card.height *= k
+      card.minWidth! *= k
+      child.minWidth *= k
+      child.width *= k
+    },
+  })
+  const s = capture('size', 'all')
+  assert.equal(preview(s, { ...change, factor: 0.25 }).contentScale, 0.75)
+  await apply(s, { ...change, factor: 0.25 }, () => true)
+  assert.deepEqual([card.minWidth, child.minWidth, child.width, card.width], [40, 96, 96, 120])
+  assert.equal(api.commits, 1)
 })
