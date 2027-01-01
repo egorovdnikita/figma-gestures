@@ -11,6 +11,7 @@ const hand = (pose: Hand['pose'], x = 0.5, id = 1, spread = 0.4, angle = 0): Han
   angle,
   spread,
 })
+const twoAt = (x: number, y: number, spread = 0.4) => ({ ...hand('two', x, 1, spread), y })
 const thumb = hand('thumb')
 const open = hand('open')
 const pinch = hand('pinch')
@@ -90,8 +91,8 @@ for (const [mode, x] of [
 ] as const) {
   test('Без кнопок. ' + mode + ' фиксируется до отпускания, смена зоны не меняет инструмент', async () => {
     const { h, hold } = await setup()
-    hold(8, hand('two', x))
-    hold(20, hand('two', 1 - x, 1, 0.52))
+    hold(8, twoAt(x, 0.5))
+    hold(20, twoAt(1 - x, 0.425))
     assert.equal(h.state.mode, mode)
     assert.equal(h.state.tx, undefined)
     assert.equal(h.commits, 0)
@@ -158,8 +159,8 @@ test('Без кнопок. Копия только после отпускани
 test('Разрыв, перекрытие, другая рука, уход из Figma, кулак и смена выделения исключают применение', async () => {
   for (const event of ['disconnect', 'covered', 'wrong', 'hidden', 'blur', 'cancel', 'selection'] as const) {
     const { h, hold } = await setup()
-    hold(10, hand('two', 0.2))
-    hold(20, hand('two', 0.2, 1, 0.52))
+    hold(10, twoAt(0.2, 0.5))
+    hold(20, twoAt(0.2, 0.425))
     hold(2, open)
     if (event === 'covered') hold(3)
     else if (event === 'wrong') hold(2, hand('open', 0.5, 2))
@@ -368,8 +369,8 @@ test('Автоуправление переключается между хол�
   hold(6, hand('pinch', 0.55))
   hold(8, open)
   assert.equal(h.card.x, 50)
-  hold(9, hand('two', 0.25))
-  hold(9, hand('two', 0.25, 1, 0.52))
+  hold(9, twoAt(0.25, 0.5))
+  hold(9, twoAt(0.25, 0.425))
   assert.equal(h.state.mode, 'gap')
   hold(6, open)
   await new Promise(setImmediate)
@@ -384,8 +385,8 @@ test('Два пальца в любой зоне меняют радиус об�
     const { h, hold } = await setup()
     h.card.layoutMode = 'NONE'
     h.events.selectionchange()
-    hold(9, hand('two', x))
-    hold(9, hand('two', x, 1, 0.52))
+    hold(9, twoAt(x, 0.5))
+    hold(9, twoAt(x, 0.425))
     assert.equal(h.state.mode, 'radius')
     hold(6, open)
     await new Promise(setImmediate)
@@ -493,14 +494,15 @@ for (const [mode, x, expected] of [
   ['padding', 0.5, '16 20 24 12 → 20 24 28 16 px'],
   ['radius', 0.8, '0 → 2 px'],
 ] as const) {
-  test(`Точность. ${mode} — широкое разведение даёт один шаг, раскрытие его не меняет`, async () => {
+  test(`Точность. ${mode} — удержание высоты даёт один шаг, разведение пальцев не влияет`, async () => {
     const { h, hold } = await setup()
     Object.assign(h.card, { paddingTop: 16, paddingBottom: 24 })
-    const pair = (spread: number) => hand('two', x, 1, spread)
-    hold(9, pair(0.4))
-    hold(25, pair(0.78))
+    hold(9, twoAt(x, 0.5))
+    hold(15, twoAt(x, 0.5, 0.78))
+    assert.equal(h.state.preview?.changed, false)
+    hold(25, twoAt(x, 0.425, 0.25))
     assert.equal(h.state.preview?.value, expected)
-    for (const v of [0.49, 0.36, 0.24, 0.2, 0.19]) hold(1, pair(v))
+    for (const v of [0.49, 0.36, 0.24, 0.2, 0.19]) hold(1, twoAt(x, 0.425, v))
     assert.equal(h.state.preview?.value, expected)
     assert.equal(h.commits, 0)
     hold(6, open)
@@ -513,35 +515,50 @@ for (const [mode, x, expected] of [
       mode === 'padding' ? [20, 24, 28, 16] : [16, 20, 24, 12],
     )
     assert.equal(h.commits, 1)
+    assert.equal(h.state.dial, undefined)
+  })
+  test(`Точность. ${mode} — ведём кисть вниз и уменьшаем до раскрытия ладони`, async () => {
+    const { h, hold } = await setup()
+    Object.assign(h.card, { topLeftRadius: 8, topRightRadius: 8, bottomRightRadius: 8, bottomLeftRadius: 8 })
+    hold(9, twoAt(x, 0.5, 0.16))
+    hold(12, twoAt(x, 0.575, 0.65))
+    assert.equal(h.state.mode, mode)
+    assert.ok(h.state.dial! < 0)
+    assert.equal(h.commits, 0)
+    hold(6, open)
+    await new Promise(setImmediate)
+    assert.equal(h.card.itemSpacing, mode === 'gap' ? 8 : 12)
+    assert.equal(h.card.topLeftRadius, mode === 'radius' ? 6 : 8)
+    assert.equal(h.card.paddingTop, mode === 'padding' ? 4 : 8)
+    assert.equal(h.commits, 1)
   })
 }
 
-test('Точность. Возврат к исходной ширине разрешает следующий шаг и поправку до одной записи', async () => {
+test('Точность. Несколько делений вверх и обратно без перехвата и лишней записи', async () => {
   const { h, hold } = await setup()
-  const pair = (spread: number) => hand('two', 0.2, 1, spread)
-  hold(10, pair(0.4))
-  for (const [spread, expected] of [
-    [0.65, 16],
-    [0.69, 20],
-    [0.18, 16],
+  hold(10, twoAt(0.2, 0.5))
+  for (const [y, expected] of [
+    [0.425, 16],
+    [0.35, 20],
+    [0.425, 16],
+    [0.5, 12],
+    [0.575, 8],
   ]) {
-    hold(10, pair(spread))
-    hold(10, pair(0.4))
+    hold(10, twoAt(0.2, y))
     assert.equal(h.state.preview?.value, '12 → ' + expected + ' px')
     assert.equal(h.card.itemSpacing, 12)
   }
   hold(6, open)
   await new Promise(setImmediate)
-  assert.equal(h.card.itemSpacing, 16)
+  assert.equal(h.card.itemSpacing, 8)
   assert.equal(h.commits, 1)
 })
 
 test('Точность. Дрожание, рывок перед раскрытием и неполное удержание не дают шага', async () => {
   const { h, hold } = await setup()
-  const pair = (spread: number) => hand('two', 0.2, 1, spread)
-  hold(9, pair(0.4))
-  for (const v of [0.45, 0.48, 0.48, 0.43, 0.36, 0.35, 0.4, 0.4, 0.7, 0.7, 0.71]) {
-    hold(1, pair(v))
+  hold(9, twoAt(0.2, 0.5))
+  for (const y of [0.45, 0.48, 0.48, 0.53, 0.54, 0.55, 0.5, 0.5, 0.7, 0.7, 0.71]) {
+    hold(1, twoAt(0.2, y))
     assert.equal(h.state.preview?.changed, false)
   }
   hold(6, open)
@@ -552,31 +569,54 @@ test('Точность. Дрожание, рывок перед раскрыти
 
 test('Точность. Короткая потеря кисти не добавляет шага при новом захвате', async () => {
   const { h, hold } = await setup()
-  const pair = (spread: number) => hand('two', 0.2, 1, spread)
-  hold(9, pair(0.4))
-  hold(9, pair(0.52))
+  hold(9, twoAt(0.2, 0.5))
+  hold(9, twoAt(0.2, 0.425))
   hold(2)
-  hold(11, pair(0.72))
+  assert.equal(h.state.dial, undefined)
+  hold(11, twoAt(0.2, 0.32))
   assert.equal(h.state.preview?.value, '12 → 16 px')
-  hold(10, pair(0.42))
+  hold(10, twoAt(0.2, 0.395))
   hold(6, open)
   await new Promise(setImmediate)
   assert.equal(h.card.itemSpacing, 12)
   assert.equal(h.commits, 0)
 })
 
-test('Точность. Попытки уменьшить нулевой интервал не мешают прибавить 4 px', async () => {
+test('Точность. Нулевой интервал показывает предел и не мешает прибавить 4 px', async () => {
   const { h, hold } = await setup()
   h.card.itemSpacing = 0
-  const pair = (spread: number) => hand('two', 0.2, 1, spread)
-  hold(9, pair(0.4))
-  for (const v of [0.18, 0.18, 0.65]) {
-    hold(9, pair(v))
-    hold(9, pair(0.4))
-  }
+  hold(9, twoAt(0.2, 0.5))
+  hold(9, twoAt(0.2, 0.7))
+  assert.match(h.state.hint, /минимум/)
+  hold(9, twoAt(0.2, 0.5))
+  assert.equal(h.state.preview?.changed, false)
+  hold(9, twoAt(0.2, 0.425))
   assert.equal(h.state.preview?.value, '0 → 4 px')
   hold(6, open)
   await new Promise(setImmediate)
   assert.equal(h.card.itemSpacing, 4)
   assert.equal(h.commits, 1)
 })
+
+for (const sign of [-1, 1])
+  test('Два щипка с ранним движением на Card сохраняют Hug и меняют отступы на ' + sign * 4, async () => {
+    const { h, hold } = await setup()
+    const c = h.card
+    c.layoutSizingHorizontal = c.layoutSizingVertical = 'HUG'
+    Object.defineProperties(c, {
+      width: { get: () => 216 + c.paddingLeft + c.paddingRight },
+      height: { get: () => 180 + c.paddingTop + c.paddingBottom },
+    })
+    const grip = (n: number, d: number) => hold(n, hand('pinch', 0.5 - d), hand('pinch', 0.5 + d, 2))
+    grip(3, 0.2)
+    grip(10, 0.2 + sign * 0.008)
+    assert.equal(h.state.preview?.paddingDelta, sign * 4)
+    assert.equal(c.width, 248)
+    assert.equal(h.commits, 0)
+    hold(6, open, hand('open', 0.7, 2))
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 1, h.state.notice)
+    assert.deepEqual([c.width, c.height], [248 + sign * 8, 204 + sign * 8])
+    assert.deepEqual([c.x, c.y], [-sign * 4, -sign * 4])
+    assert.deepEqual([c.layoutSizingHorizontal, c.layoutSizingVertical], ['HUG', 'HUG'])
+  })

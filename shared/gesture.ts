@@ -42,7 +42,9 @@ export class Gesture {
   private frozen = false
   private stableSpread = 0
   private readonly stepHold = new Hold()
-  private stepLocked = false
+  private level = 0
+  private sizeOrigin = 0
+  dial?: number
   private samples: number[] = []
   private offset = initial()
   private lastMatch = 0
@@ -57,7 +59,7 @@ export class Gesture {
   private position = { x: 0, y: 0 }
   reset(wait = false) {
     this.stepHold.reset()
-    this.stepLocked = false
+    this.dial = undefined
     this.releaseAt = undefined
     this.phase = wait ? 'wait' : 'idle'
     this.progress = 0
@@ -116,8 +118,9 @@ export class Gesture {
     return this.samples.length < 3 ? value : [...this.samples].sort((a, b) => a - b)[1]
   }
   private anchor(hands: Hand[], t: number, layout: boolean, mode: Mode, direct: boolean, step: number) {
-    this.start = layout ? [{ ...hands[0], spread: this.stableSpread }] : hands
+    this.start = layout && !direct ? [{ ...hands[0], spread: this.stableSpread }] : hands
     this.motion = []
+    if (mode === 'size') this.sizeOrigin = distance(hands)
     this.position = { x: hands[0].x, y: hands[0].y }
     this.offset = { ...this.change }
     this.lastMatch = this.moved = t
@@ -132,9 +135,9 @@ export class Gesture {
           : []
     if (layout && direct) {
       this.stepHold.reset()
-      this.stepLocked = false
-      this.samples = [this.stableSpread, this.stableSpread]
-      this.adjustLayout(this.stableSpread, step, t)
+      this.level = 0
+      this.samples = [hands[0].y, hands[0].y]
+      this.adjustLayout(hands[0].y, step, t)
       return
     }
     this.hint = layout
@@ -145,23 +148,19 @@ export class Gesture {
           : 'Двигай кисть. Отпусти щипок для проверки'
         : 'Измени положение и отпусти щипок'
   }
-  // Расстояние измеряется в долях ширины ладони. Амплитуда движения
-  // выбирает только направление. Повтор возможен после возврата в центр.
-  private adjustLayout(spread: number, step: number, t: number) {
-    const offset = spread - this.start[0].spread
-    if (this.stepLocked) {
-      if (this.stepHold.check(Math.abs(offset) <= 0.055 ? 'center' : '', t, 120)) this.stepLocked = false
-    } else {
-      const direction = Math.abs(offset) >= 0.1 - 1e-9 ? Math.sign(offset) : 0
-      if (this.stepHold.check(direction ? String(direction) : '', t, 140)) {
-        this.change.delta += direction * step
-        this.stepLocked = true
-      }
+  // Одна отметка — 7,5% высоты кадра. Положение костяшки среднего пальца
+  // не зависит от того, насколько широко раздвинуты кончики пальцев.
+  private adjustLayout(y: number, step: number, t: number) {
+    const position = (this.start[0].y - y) / 0.075
+    const offset = position - this.level
+    const next = Math.abs(offset) >= 0.7 ? Math.round(position) : this.level
+    if (this.stepHold.check(next !== this.level ? String(next) : '', t, 80)) {
+      this.level = next
     }
+    this.change.delta = this.offset.delta + this.level * step
+    this.dial = position
     this.progress = this.stepHold.progress
-    this.hint = this.stepLocked
-      ? 'Раскрой ладонь для записи. Для повтора верни пальцы назад'
-      : `Разведи пальцы +${step} px · Сведи −${step} px`
+    this.hint = `Вверх +${step} px · Вниз −${step} px. Раскрой ладонь, чтобы сохранить`
   }
   private reviewHint(mode: Mode) {
     if (this.confirmed) return 'Жест принят. Нажми «Применить»'
@@ -241,7 +240,7 @@ export class Gesture {
         this.hint = prompts[mode]
         return 'lost'
       }
-      if (layout && this.phase === 'drag') this.stableSpread = this.sample(hand.spread)
+      if (layout && !direct && this.phase === 'drag') this.stableSpread = this.sample(hand.spread)
       // Время с раскрытой кистью не засчитывается в новый щипок.
       if (this.phase === 'review' && mode === 'move') {
         if (match) this.regripAt ??= t
@@ -387,8 +386,16 @@ export class Gesture {
       this.phase = 'hold'
     }
     if (this.phase === 'hold') {
-      if (layout) this.stableSpread = this.sample(hand.spread)
-      this.hint = mode === 'move' ? 'Держи щипок на месте' : 'Удерживай жест'
+      // Сохраняем начало движения, даже если кисти начали расходиться
+      // до конца удержания. Одиночный выброс отсекает медиана трёх кадров.
+      if (direct && (two || layout) && this.samples.length < 3) this.sample(two ? distance(hands) : hand.y)
+      if (layout && !direct) this.stableSpread = this.sample(hand.spread)
+      this.hint =
+        layout && direct
+          ? 'Держи два пальца на месте до появления шкалы'
+          : mode === 'move'
+            ? 'Держи щипок на месте'
+            : 'Удерживай жест'
       this.progress = Math.min(1, (t - this.since) / (mode === 'copy' ? 500 : 200))
       if (this.progress < 1) return
       if (two && distance(hands) < 0.08) {
@@ -396,17 +403,25 @@ export class Gesture {
         return
       }
       this.phase = 'drag'
+      const origin =
+        direct && (two || layout) && this.samples.length === 3
+          ? [...this.samples].sort((a, b) => a - b)[1]
+          : undefined
       this.anchor(hands, t, layout, mode, direct, step)
+      if (origin !== undefined) {
+        if (two && origin >= 0.08) this.sizeOrigin = origin
+        if (layout) this.start = [{ ...hand, y: origin }]
+      }
       if (mode === 'copy' && !direct) this.review(mode)
       return 'capture'
     }
     const base = this.start[0]
     if (layout) {
-      const spread = this.sample(hand.spread)
       if (direct) {
-        this.adjustLayout(spread, step, t)
+        this.adjustLayout(this.sample(hand.y), step, t)
         return 'preview'
       }
+      const spread = this.sample(hand.spread)
       const delta =
         spreadSteps(spread - base.spread + (0.12 * this.offset.delta) / step, this.change.delta / step) * step
       if (this.change.delta !== delta || Math.abs(spread - this.stableSpread) > 0.035) {
@@ -426,7 +441,7 @@ export class Gesture {
       if (!direct || Math.abs(turn - this.change.angle) >= 1.25)
         this.change.angle = Math.round(turn / step) * step
     } else if (two) {
-      const ratio = (this.offset.factor * distance(hands)) / distance(this.start)
+      const ratio = (this.offset.factor * distance(hands)) / this.sizeOrigin
       const factor = direct ? this.sample(ratio) : ratio
       if (!direct || Math.abs(factor - this.change.factor) >= Math.min(0.009, 2 / objectWidth))
         this.change.factor = 1 + (Math.round(((factor - 1) * objectWidth) / step) * step) / objectWidth

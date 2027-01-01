@@ -94,6 +94,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         options(b) &&
         ['active', 'ready', 'tracking'].every((k) => typeof b[k] === 'boolean') &&
         typeof b.hint === 'string' &&
+        (b.dial === undefined || between(b.dial, -14, 14)) &&
         between(b.progress, 0, 1) &&
         (b.moveAction === undefined ||
           (obj(b.moveAction) &&
@@ -106,6 +107,8 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         typeof b.target.type === 'string' &&
         (!b.preview ||
           (geometry(b.preview) &&
+            (b.preview.paddingDelta === undefined || Number.isFinite(b.preview.paddingDelta)) &&
+            (b.preview.limit === undefined || ['min', 'max'].includes(b.preview.limit)) &&
             typeof b.preview.value === 'string' &&
             typeof b.preview.changed === 'boolean')) &&
         (!b.map || (box(b.map.bounds) && Array.isArray(b.map.boxes) && b.map.boxes.every(box))) &&

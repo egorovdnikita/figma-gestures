@@ -64,7 +64,7 @@ function protectedFields(mode: Mode, axis: Axis): readonly string[] {
   return parameters(mode, axis)
 }
 
-function checkOperation(n: Editable, mode: Mode, axis: Axis) {
+function checkOperation(n: Editable, mode: Mode, axis: Axis): string | undefined {
   // В некоторых версиях Plugin API координаты ещё не перечислены в VariableBindableNodeField.
   const bound = n.boundVariables as Record<string, unknown> | undefined
   if (protectedFields(mode, axis).some((key) => bound?.[key])) return VARIABLE
@@ -94,8 +94,16 @@ function checkOperation(n: Editable, mode: Mode, axis: Axis) {
   if (parent.type === 'FRAME' && parent.layoutMode !== 'NONE' && n.layoutPositioning !== 'ABSOLUTE')
     return 'Положением управляет Auto Layout родителя'
   if (mode === 'size') {
+    if (n.type === 'FRAME' && n.layoutSizingHorizontal === 'HUG' && n.layoutSizingVertical === 'HUG') {
+      const reason = checkOperation(n, 'padding', 'all')
+      if (reason) return reason
+      if (!n.children.some(inFlow)) return 'Внутри Hug нужен видимый слой в потоке'
+      const { min, max } = hugBounds(n)
+      if (min > 0 || max < 0 || (min === 0 && max === 0)) return 'Размер ограничен отступами и Min / Max'
+      return
+    }
     if (n.layoutSizingHorizontal !== 'FIXED' || n.layoutSizingVertical !== 'FIXED')
-      return 'Для размера нужны две фиксированные оси'
+      return 'Нужны две фиксированные оси или Hug по обеим осям'
     const { min, max } = proportionalLimits(n)
     if (!Number.isFinite(min) || min > 1 || max < 1 || min > max || (min === 1 && max === 1))
       return 'Размер ограничен значениями Min / Max'
@@ -201,6 +209,23 @@ function policy(node: Editable) {
   ])
 }
 
+// Для Hug изменяем одинаково каждый край, не затрагивая содержимое.
+function hugBounds(node: FrameNode) {
+  const values = padding.all.map((key) => node[key])
+  return {
+    values,
+    min: Math.max(
+      -Math.min(...values),
+      (Math.max(1, node.minWidth ?? 0) - node.width) / 2,
+      (Math.max(1, node.minHeight ?? 0) - node.height) / 2,
+    ),
+    max: Math.min(
+      ((node.maxWidth ?? Infinity) - node.width) / 2,
+      ((node.maxHeight ?? Infinity) - node.height) / 2,
+    ),
+  }
+}
+
 let serial = 0
 export interface Snapshot {
   tx: number
@@ -215,6 +240,7 @@ export interface Snapshot {
   container: Transform
   values: number[]
   limits: { min: number; max: number }
+  hugResize?: ReturnType<typeof hugBounds>
   hugX: boolean
   hugY: boolean
   participants: number
@@ -254,6 +280,13 @@ function snapshot(mode: Mode, axis: Axis, tx: number, resolved?: Editable): Snap
     values,
     signature,
     limits: proportionalLimits(node),
+    hugResize:
+      mode === 'size' &&
+      node.type === 'FRAME' &&
+      node.layoutSizingHorizontal === 'HUG' &&
+      node.layoutSizingVertical === 'HUG'
+        ? hugBounds(node)
+        : undefined,
     hugX: node.layoutSizingHorizontal === 'HUG',
     hugY: node.layoutSizingVertical === 'HUG',
     participants: children.filter(inFlow).length,
@@ -307,6 +340,17 @@ function propose(s: Snapshot, change: Change): Plan {
     box.angle = wrap((old.angle ?? 0) - angle)
     box.width = old.width * factor
     box.height = old.height * factor
+    if (s.hugResize) {
+      const { min, max, values } = s.hugResize
+      const requested = Math.round(((change.factor - 1) * Math.min(old.width, old.height)) / 4) * 2
+      const delta = Math.min(max, Math.max(min, requested))
+      result.paddingDelta = delta
+      if (requested !== delta) result.limit = requested < min ? 'min' : 'max'
+      plan.values = values.map((value) => value + delta)
+      box.width = old.width + 2 * delta
+      box.height = old.height + 2 * delta
+      result.children = children?.map((child) => ({ ...child, x: child.x + delta, y: child.y + delta }))
+    }
     const transform = centered(matrix, old, box.width, box.height, angle)
     box.x = transform[0][2]
     box.y = transform[1][2]
@@ -315,7 +359,7 @@ function propose(s: Snapshot, change: Change): Plan {
       mode === 'rotate'
         ? fmt(-(old.angle ?? 0)) + '° → ' + fmt(-box.angle) + '°'
         : size(old) + ' → ' + size(box) + ' px'
-    result.changed = factor !== 1 || angle !== 0
+    result.changed = s.hugResize ? result.paddingDelta !== 0 : factor !== 1 || angle !== 0
   } else if (mode === 'copy') {
     // Копия сдвигается на ширину проекции границ повёрнутого оригинала.
     box.x += Math.abs(matrix[0][0] * old.width) + Math.abs(matrix[0][1] * old.height) + 16
@@ -324,6 +368,7 @@ function propose(s: Snapshot, change: Change): Plan {
     const upper = mode === 'radius' ? Math.min(old.width, old.height) / 2 : Infinity
     const values = addDelta(s.values, change.delta, upper)
     const delta = values[0] - s.values[0]
+    if (Math.abs(delta - change.delta) > 1e-6) result.limit = delta > change.delta ? 'min' : 'max'
     result.changed = delta !== 0
     plan.values = values
     result.value = list(s.values) + ' → ' + list(values) + ' px'
@@ -372,7 +417,8 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
   const box = plan.preview.box!
   if (plan.values) {
     const values = plan.values
-    parameters(s.mode, s.axis).forEach((key, i) => {
+    const keys = s.hugResize ? padding.all : parameters(s.mode, s.axis)
+    keys.forEach((key, i) => {
       edits.push({
         fields: [key],
         next: [values[i]],
@@ -383,7 +429,9 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
         },
       })
     })
-  } else if (plan.transform) {
+    if (!s.hugResize) return edits
+  }
+  if (plan.transform) {
     edits.push({
       fields: ['m00', 'm01', 'X', 'm10', 'm11', 'Y'],
       next: plan.transform.flat(),
@@ -396,7 +444,7 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
       },
     })
   } else {
-    if (s.mode === 'size')
+    if (s.mode === 'size' && !s.hugResize)
       edits.push({
         fields: ['width', 'height'],
         next: [box.width, box.height],
@@ -500,6 +548,8 @@ export async function apply(s: Snapshot, change: Change, stillValid: () => boole
   if (edits.every((e) => same(e.before, e.next))) return
   try {
     for (const edit of edits) if (!same(edit.get(), edit.next)) edit.set(edit.next)
+    if (s.hugResize && !same([node.width, node.height], [plan.preview.box!.width, plan.preview.box!.height]))
+      throw new Error('Hug пересчитал размер иначе. Изменение отменено')
     if (edits.some((e) => !same(e.get(), e.next)) || guard !== policy(node)) throw new Error(MISMATCH)
     figma.commitUndo()
   } catch (error) {

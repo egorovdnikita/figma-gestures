@@ -648,3 +648,53 @@ body:not(.ready) #guide > div {
 body:not(.ready) #guide canvas {
   height: 42px;
 }
+#dial {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: absolute;
+  z-index: 2;
+  right: 10px;
+  inset-block: 17% 10%;
+  width: 26px;
+  border-radius: 14px;
+  background: #080f1de6;
+  color: #b8dcff;
+  font-size: 16px;
+  line-height: 24px;
+}
+#dial.left {
+  left: 10px;
+  right: auto;
+}
+#dial div {
+  position: relative;
+  width: 10px;
+  flex: 1;
+  background: repeating-linear-gradient(to bottom, #8ca5bf99 0 1px, transparent 1px 10%);
+}
+#dial div:before,
+#dial i {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 1px;
+  transform: translate(-50%, -50%);
+  background: white;
+}
+#dial i {
+  top: var(--position);
+  width: 10px;
+  height: 10px;
+  background: #128aff;
+  border: 2px solid white;
+  border-radius: 50%;
+}
+.compact #dial {
+  width: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  inset-block: 3px;
+}

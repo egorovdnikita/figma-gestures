@@ -545,8 +545,8 @@ test('Точность. От 21 точки до шага ±4 px при 20 и 30 
         for (let i = 0; i < n; i++) {
           const input = hand()
           if (!open) fold(input, 16, 20)
-          // Имитируем широкое движение и дрожание на 3 пикселя в кадре 1280 × 720.
-          input.points[8].x += (shift + (i % 2 ? 3 : -3)) / 1280
+          // Двигаем всю кисть. Добавляем дрожание на 3 пикселя в кадре 1280 × 720.
+          for (const point of input.points) point.y -= (shift + (i % 2 ? 3 : -3)) / 720
           const time = Math.round((++frame * 1000) / fps)
           const { hand: observation } = detect(tracker, input, time)
           gesture.update({ hands: [observation], time }, 'padding', 4, 1280, 720, 160, true)
@@ -554,7 +554,7 @@ test('Точность. От 21 точки до шага ±4 px при 20 и 30 
       }
       feed(fps, 30)
       assert.equal(gesture.change.delta, 0)
-      feed(fps * 2, 30 + sign * 34)
+      feed(fps * 2, 30 + sign * 54)
       assert.equal(gesture.change.delta, sign * 4)
       feed(2, 30 - sign * 28)
       feed(Math.ceil(fps * 0.3), 0, true)

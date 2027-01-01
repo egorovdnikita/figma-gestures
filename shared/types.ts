@@ -30,7 +30,15 @@ export type Target = {
   vertical?: boolean
 }
 export type Change = { dx: number; dy: number; factor: number; angle: number; delta: number }
-export type Preview = { value: string; box?: Box; children?: Box[]; radii?: number[]; changed: boolean }
+export type Preview = {
+  paddingDelta?: number
+  limit?: 'min' | 'max'
+  value: string
+  box?: Box
+  children?: Box[]
+  radii?: number[]
+  changed: boolean
+}
 export const poses = ['open', 'pinch', 'point', 'two', 'thumb', 'fist', 'other'] as const
 export type Hand = {
   id: number
@@ -83,6 +91,7 @@ export interface State {
   preview?: Preview
   tx?: number
   hint: string
+  dial?: number
   progress: number
   notice?: string
   map?: {

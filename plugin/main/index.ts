@@ -12,7 +12,6 @@ import {
   isCurrent,
   type Snapshot,
 } from './document'
-import { addDelta } from './geometry'
 import { Canvas } from './canvas'
 
 const panelSize = { width: 448, height: 704 }
@@ -132,6 +131,7 @@ function render() {
   if (state.mode === 'select') canvas.sync()
   state.map = state.mode === 'select' ? canvas.map : undefined
   state.hint = autoHint || (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
+  state.dial = state.tracking && !autoHint && gesture.phase === 'drag' ? gesture.dial : undefined
   state.progress = autoHint ? actionHold.progress : isCanvas() ? canvas.progress : gesture.progress
   figma.ui.postMessage(encode(++seq, state))
 }
@@ -373,7 +373,6 @@ function frame(m: Frame) {
   }
   const b = figma.viewport.bounds
   const scale = fine ? 0.25 : 1
-  const previousDelta = gesture.change.delta
   const kind = gesture.update(
     m,
     state.mode,
@@ -406,23 +405,30 @@ function frame(m: Frame) {
     notice()
   }
   if (snap && (kind === 'preview' || kind === 'capture')) {
-    // На границе диапазона следующий шаг отсчитывается от видимого
-    // значения. Лишние попытки уменьшить нулевой интервал не копятся.
-    if (state.handsFree && previousDelta !== gesture.change.delta && snap.values.length) {
-      const { width, height } = snap.target.box
-      const upper = snap.mode === 'radius' ? Math.min(width, height) / 2 : Infinity
-      const values = addDelta(snap.values, gesture.change.delta, upper)
-      gesture.change.delta = values[0] - snap.values[0]
-    }
     const next = preview(snap, gesture.change)
     state.preview = next
+    if (state.handsFree && snap.values.length && next.limit && gesture.phase === 'drag') {
+      // После перекрытия новый отсчёт должен начинаться с видимого значения.
+      const upper =
+        snap.mode === 'radius' ? Math.min(snap.target.box.width, snap.target.box.height) / 2 : Infinity
+      gesture.change.delta =
+        next.limit === 'min' ? -Math.min(...snap.values) : upper - Math.max(...snap.values)
+      gesture.hint =
+        next.limit === 'min'
+          ? 'Достигнут минимум. Подними кисть или раскрой ладонь'
+          : 'Достигнут максимум. Опусти кисть или раскрой ладонь'
+    }
     if (state.handsFree && !moving && gesture.phase === 'drag' && !snap.values.length) {
       gesture.hint =
         state.mode === 'copy'
           ? 'Опусти большой палец и раскрой ладонь для копии'
           : state.mode === 'rotate'
             ? 'Поверни кисть. Отпусти щипок для записи'
-            : 'Разведи кисти. Отпусти щипки для записи'
+            : next.limit === 'min'
+              ? 'Меньше нельзя. Разведи кисти или раскрой ладони'
+              : next.limit === 'max'
+                ? 'Достигнут максимум. Сблизь кисти или раскрой ладони'
+                : 'Сблизь кисти для уменьшения, разведи для увеличения. Раскрой ладони'
     }
     if (moving && next.box) {
       moving.update(next.box)

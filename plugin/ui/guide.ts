@@ -16,12 +16,12 @@ export const examples: Record<Mode, string> = {
   browse: 'Веди открытую ладонь, чтобы двигать холст. Две ладони меняют масштаб.',
   select: 'Укажи на слой в миниатюре. Когда появится его имя, соедини большой и указательный пальцы.',
   move: 'На выбранном слое удержи щипок 0,2 с и веди кисть. Отпусти щипок, чтобы закончить.',
-  size: 'Сделай щипок каждой рукой. Своди или разводи кисти, затем раскрой ладони.',
+  size: 'Сделай два щипка. Сближай кисти, чтобы уменьшить слой, разводи, чтобы увеличить. Раскрой ладони.',
   rotate: 'Оставь одну ладонь открытой. Второй рукой сделай щипок, поверни кисть и отпусти.',
   copy: 'Оставь одну руку в кадре. Подними большой палец на полсекунды и раскрой ладонь.',
-  gap: 'Покажи два пальца слева. Разведи их для +4 px или сблизь для −4 px. Раскрой ладонь.',
-  padding: 'Покажи два пальца по центру. Разведение добавит 4 px со всех сторон. Раскрой ладонь.',
-  radius: 'Покажи два пальца справа. Разведение добавит 2 px ко всем углам. Раскрой ладонь.',
+  gap: 'Два пальца слева. Веди кисть вверх для +4 px, вниз для −4 px. Раскрой ладонь для записи.',
+  padding: 'Два пальца по центру. Веди кисть вверх для +4 px, вниз для −4 px. Раскрой ладонь для записи.',
+  radius: 'Два пальца справа. Веди кисть вверх для +2 px, вниз для −2 px. Раскрой ладонь для записи.',
 }
 export const calibrationPoses: Example[] = ['open', 'pinch', 'open', 'narrow', 'wide']
 type Cue = [Example, string]
@@ -42,12 +42,23 @@ export function cueFor(s: State, count: number, overlap: boolean, off: boolean, 
   if (s.mode === 'move') return s.preview ? ['move', 'Веди кисть со щипком'] : ['pinch', 'Соедини два пальца']
   if (s.mode === 'rotate' && !auto) return ['pinch', 'Поверни кисть со щипком']
   if (s.mode === 'rotate') return ['rotate', s.preview ? 'Поверни кисть со щипком' : 'Удержи щипок и ладонь']
+  if (s.mode === 'size' && s.preview?.paddingDelta !== undefined) {
+    const delta = s.preview.paddingDelta
+    return [
+      'size',
+      'Hug · отступы ' +
+        (delta > 0 ? '+' : delta < 0 ? '−' : '') +
+        Number(Math.abs(delta).toFixed(2)) +
+        ' px',
+    ]
+  }
   if (s.mode === 'size')
     return ['size', s.preview ? 'Меняй расстояние между кистями' : 'Задержи два щипка на месте']
   if (s.mode === 'copy')
     return s.preview && auto ? ['release', 'Создай копию справа'] : ['thumb', 'Подними большой палец']
   if (s.hint.startsWith('Раскрой ладонь')) return ['open', 'Сохрани изменение']
-  return ['two', guide[s.mode][0] + ' · шаг ' + s.step + ' px']
+  if (s.handsFree) return ['two', s.preview ? 'Веди кисть вверх или вниз' : 'Задержи два пальца']
+  return ['spread', guide[s.mode][0] + ' · шаг ' + s.step + ' px']
 }
 export function createGuide(onExample: (mode?: Mode) => void) {
   const root = document.getElementById('guide')!
@@ -124,7 +135,7 @@ export function createGuide(onExample: (mode?: Mode) => void) {
     let painted = -Infinity
     const animate =
       !reduced.matches &&
-      ['pan', 'size', 'choose', 'two', 'move', 'rotate', 'zoom', 'release', 'apart'].includes(name)
+      ['pan', 'size', 'choose', 'two', 'spread', 'move', 'rotate', 'zoom', 'release', 'apart'].includes(name)
     function next(now: number) {
       if (now - painted >= 62) {
         painted = now

@@ -447,3 +447,49 @@ test('При ошибке во время сдвига после resize вос�
   assert.deepEqual([card.x, card.y, card.width, card.height], [50, 70, 160, 100])
   assert.equal(api.commits, 0)
 })
+
+test('Hug сохраняет разницу между отступами, соблюдает ноль, Min / Max и привязки', () => {
+  const { card } = fixture()
+  card.layoutSizingHorizontal = card.layoutSizingVertical = 'HUG'
+  const size = () => capture('size', 'all')
+  const smaller = preview(size(), { ...change, factor: 0.1 })
+  assert.equal(smaller.limit, 'min')
+  assert.equal(smaller.paddingDelta, -8)
+  assert.equal(smaller.value, '160×100 → 144×84 px')
+  assert.equal(smaller.children?.[0].x, 4)
+  card.minWidth = 152
+  card.maxHeight = 112
+  assert.equal(preview(size(), { ...change, factor: 0.5 }).paddingDelta, -4)
+  assert.equal(preview(size(), { ...change, factor: 2 }).paddingDelta, 6)
+  for (const key of [
+    'width',
+    'x',
+    'y',
+    'height',
+    'paddingLeft',
+    'paddingRight',
+    'paddingTop',
+    'paddingBottom',
+  ]) {
+    card.boundVariables = { [key]: {} }
+    assert.throws(size, /переменной/)
+  }
+  card.boundVariables = {}
+  card.layoutWrap = 'WRAP'
+  assert.throws(size, /Перенос/)
+})
+
+test('При несовпадении рассчитанного размера Hug возвращаем отступы и положение без commitUndo', async () => {
+  const { card, api } = fixture()
+  card.layoutSizingHorizontal = card.layoutSizingVertical = 'HUG'
+  await assert.rejects(
+    apply(capture('size', 'all'), { ...change, factor: 1.2 }, () => true),
+    /Hug/,
+  )
+  assert.deepEqual(
+    [card.paddingTop, card.paddingRight, card.paddingBottom, card.paddingLeft],
+    [8, 20, 16, 12],
+  )
+  assert.deepEqual([card.x, card.y], [50, 70])
+  assert.equal(api.commits, 0)
+})

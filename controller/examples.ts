@@ -91,6 +91,7 @@ export type Example =
   | 'point'
   | 'pinch'
   | 'two'
+  | 'spread'
   | 'thumb'
   | 'fist'
   | 'pan'
@@ -143,7 +144,8 @@ export function illustration(canvas: HTMLCanvasElement) {
     const s = Math.min(h / (hero ? 173 : 130), w / (double ? 249 : 132))
     const paint = (shape: number[][], x: number, sign: number, angle = 0, color = blue) => {
       ctx.save()
-      ctx.translate(x, h / 2 + (hero ? 3 : 0))
+      const dy = name === 'two' ? s * (p - 0.5) * (hero ? 46 : 20) : 0
+      ctx.translate(x, h / 2 + (hero ? 3 : 0) + dy)
       ctx.scale(s * sign, s)
       ctx.rotate(angle)
       ctx.translate(-63, -60)
@@ -204,12 +206,14 @@ export function illustration(canvas: HTMLCanvasElement) {
             : name === 'fist'
               ? fist
               : name === 'two'
-                ? pair(p)
-                : name === 'wide'
-                  ? pair(1)
-                  : name === 'narrow'
-                    ? pair(0)
-                    : open
+                ? pair(0.62)
+                : name === 'spread'
+                  ? pair(p)
+                  : name === 'wide'
+                    ? pair(1)
+                    : name === 'narrow'
+                      ? pair(0)
+                      : open
     const dx = name === 'move' || name === 'pan' ? s * (p - 0.5) * (hero ? 94 : 25) : 0
     paint(shape, w * center + dx, 1)
   }

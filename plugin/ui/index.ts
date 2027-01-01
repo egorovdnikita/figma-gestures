@@ -118,6 +118,7 @@ function clearView() {
   handCount = 0
   gripCount = ''
   gripHint = ''
+  get('dial').hidden = true
   view.clear()
   get('noHand').hidden = get('hands').hidden
   text('emptyLabel', 'Рук в кадре нет')
@@ -137,6 +138,13 @@ function camera() {
   get('calibrate').hidden = autoStart || !!state?.active
   text('settings', autoStart ? 'Настройки' : 'К жестам')
   get('calibration').hidden = !calibrating
+  const dial = get('dial')
+  const level = state?.dial
+  dial.hidden = !ready || !state?.active || !state.tracking || level === undefined || !handCount
+  if (!dial.hidden && level !== undefined) {
+    dial.classList.toggle('left', state?.mode === 'radius')
+    dial.style.setProperty('--position', Math.max(0, Math.min(100, 50 - level * 10)) + '%')
+  }
   const zones = ready && autoStart && !compact && !state?.radiusOnly && state?.target.type === 'FRAME'
   get('zones').hidden = get('boundaries').hidden = !zones
   if (zones) {
@@ -400,12 +408,16 @@ function readout(s: State) {
     (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
     (tracker.overlap ? 'Кисти перекрылись. Разведи руки' : '') ||
     (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
+    (s.handsFree && active && tracking && target.reason) ||
     notice ||
     (!active && autoStart && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
     (!active && autoStart ? 'Для продолжения покажи ладонь на полсекунды' : '') ||
     (s.handsFree && !tracking && !preview ? 'Ладонью двигай холст, указательным пальцем выбирай слой' : '') ||
     (s.handsFree && !tracking && preview ? 'Повтори прежний жест. Правка приостановлена' : '') ||
-    (s.handsFree && !preview && !target.reason && mode !== 'rotate' && gripHint) ||
+    (s.handsFree && !preview && !target.reason && mode !== 'rotate' && mode !== 'size' && gripHint) ||
+    (s.handsFree && mode === 'size' && !preview && s.hint === 'Удерживай жест'
+      ? 'Сближай кисти для уменьшения, разводи для увеличения'
+      : '') ||
     (s.handsFree && mode === 'browse' && s.hint === 'Перемещай ладонь'
       ? 'Две открытые ладони меняют масштаб'
       : '') ||
@@ -425,7 +437,10 @@ function readout(s: State) {
   const detail = hint === get('target').textContent ? '' : hint
   text('cue', title)
   text('hint', compact ? detail || title : detail === title ? '' : detail)
-  text('guideNote', s.radiusOnly ? 'Радиус в любой зоне' : 'Кулак на 0,7 с · пауза')
+  text(
+    'guideNote',
+    s.radiusOnly ? 'Радиус в любой зоне · ↑ больше  ↓ меньше' : 'Два пальца · ↑ больше  ↓ меньше',
+  )
   showGuide(compact ? 'none' : 'coach', example, active && tracking ? mode : undefined, s.radiusOnly)
   get('parent').hidden = autoStart || !selecting || !map?.parent
   get('progress').hidden = !progress
