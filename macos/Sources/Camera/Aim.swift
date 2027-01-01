@@ -29,20 +29,29 @@ struct Aim: Equatable {
   }
 
   static func samePosition(_ a: CGRect, _ b: CGRect) -> Bool {
-    abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 &&
-      abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
+    abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1
+      && abs(a.height - b.height) <= 1
   }
 
   func fresh(at t: Int64) -> Bool { time >= t - 200 && time <= t + 50 }
 
+  enum Presentation { case live, panels, hidden }
+  func presentation(at t: Int64) -> Presentation {
+    if fresh(at: t) { return .live }
+    // Отдельное кольцо гаснет. Панели живут до команды скрытия или закрытия канала.
+    return desktop != nil && t >= time ? .panels : .hidden
+  }
+  func sameWindow(_ frame: CGRect) -> Bool {
+    abs(frame.minX - window.minX) <= 3 && abs(frame.minY - window.minY) <= 3
+      && abs(frame.width - window.width) <= 3 && abs(frame.height - window.height) <= 3
+  }
   func canvas(in frame: CGRect, backing: CGFloat) -> CGRect? {
     // Не показываем указатель в соседнем окне Figma или во время его перемещения.
-    guard abs(frame.minX - window.minX) <= 3, abs(frame.minY - window.minY) <= 3,
-      abs(frame.width - window.width) <= 3, abs(frame.height - window.height) <= 3,
-      backing > 0 else { return nil }
+    guard sameWindow(frame), backing > 0 else { return nil }
     let scale = density / backing
     // Вкладки Desktop находятся над редактором. Нижняя граница холста совпадает с окном.
-    let rect = CGRect(x: frame.minX + viewport.minX * scale, y: frame.maxY - viewport.height * scale,
+    let rect = CGRect(
+      x: frame.minX + viewport.minX * scale, y: frame.maxY - viewport.height * scale,
       width: viewport.width * scale, height: viewport.height * scale)
     guard frame.insetBy(dx: -3, dy: -3).contains(rect), rect.width >= 32, rect.height >= 32
     else { return nil }

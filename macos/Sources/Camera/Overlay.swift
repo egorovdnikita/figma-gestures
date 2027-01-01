@@ -2,6 +2,7 @@ import AppKit
 
 final class AimView: NSView {
   override var isFlipped: Bool { true }
+  var idle = false { didSet { if oldValue != idle { needsDisplay = true } } }
   var aim: Aim? { didSet { needsDisplay = true } }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -13,7 +14,8 @@ final class AimView: NSView {
     defer { c.restoreGState() }
     c.scaleBy(x: scale, y: scale)
     if let d = a.desktop {
-      DesktopView(a: a, d: d, c: c).draw()
+      DesktopView(a: a, d: d, c: c, idle: idle).draw()
+      if idle { return }
       if !d.point { return }
     }
     let blue = NSColor(srgbRed: 13 / 255, green: 153 / 255, blue: 1, alpha: 1).cgColor
@@ -74,7 +76,7 @@ final class Overlay {
     backing: .buffered, defer: false)
   private let view = AimView()
   private var timeout: Timer?
-  private var lastUpdate = 0.0
+  private var reportIdle: (() -> Void)?
   private var lastLookup = 0.0
   private var frame: CGRect?
   private var lookupPID: pid_t?
@@ -100,12 +102,17 @@ final class Overlay {
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification,
       object: nil, queue: .main
-    ) { [weak self] _ in self?.hide() }
+    ) { [weak self] _ in
+      if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.figma.Desktop" {
+        self?.hide()
+      }
+    }
   }
 
   private func hide() {
     timeout?.invalidate()
     timeout = nil
+    reportIdle = nil
     frame = nil
     if panel.isVisible { panel.orderOut(nil) }
     view.aim = nil
@@ -136,13 +143,33 @@ final class Overlay {
     return nil
   }
 
-  func update(_ value: Aim?) -> Status? {
+  private func refreshFreshness() {
+    guard let a = view.aim else { return }
+    guard let app = NSWorkspace.shared.frontmostApplication,
+      app.bundleIdentifier == "com.figma.Desktop",
+      let window = frontFrame(app.processIdentifier), a.sameWindow(window)
+    else {
+      hide()
+      return
+    }
+    switch a.presentation(at: unixMilliseconds()) {
+    case .live: return
+    case .panels:
+      if !view.idle {
+        view.idle = true
+        reportIdle?()
+      }
+    case .hidden: hide()
+    }
+  }
+  func update(_ value: Aim?, onIdle: (() -> Void)? = nil) -> Status? {
     guard let a = value else {
       hide()
       return nil
     }
     guard a.fresh(at: unixMilliseconds()) else {
-      hide()
+      // Опоздавший пакет не может убрать более свежую схему или вернуть старую.
+      refreshFreshness()
       return .aimLate
     }
     guard let app = NSWorkspace.shared.frontmostApplication,
@@ -177,15 +204,13 @@ final class Overlay {
     if !panel.isVisible || !Aim.samePosition(panel.frame, position) {
       panel.setFrame(position, display: false)
     }
+    reportIdle = onIdle
+    view.idle = false
     view.aim = a
     if !panel.isVisible { panel.orderFrontRegardless() }
-    lastUpdate = now()
     if timeout == nil {
-      timeout = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-        guard let self else { return }
-        if now() - self.lastUpdate > 0.2 || self.view.aim?.fresh(at: unixMilliseconds()) != true {
-          self.hide()
-        }
+      timeout = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+        self?.refreshFreshness()
       }
     }
     return panel.isVisible ? .aimShown : .aimWindow

@@ -61,6 +61,7 @@ struct DesktopView {
   let a: Aim
   let d: Desktop
   let c: CGContext
+  var idle = false
   var width: CGFloat { a.viewport.width }
   var height: CGFloat { a.viewport.height }
   var bg: NSColor { d.dark ? rgb(0x2C2C2C) : .white }
@@ -124,7 +125,7 @@ struct DesktopView {
     guard let image = gestures[name] else { return }
     let rect = CGRect(x: x, y: y, width: size, height: size)
     c.saveGState()
-    c.beginTransparencyLayer(auxiliaryInfo: nil)
+    c.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
     image.draw(
       in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     c.setBlendMode(.sourceIn)
@@ -142,7 +143,16 @@ struct DesktopView {
       fill(CGRect(x: 0, y: 0, width: width, height: height), rgb(0, 0.20))
       c.restoreGState()
     }
-    if !dialog { preview() }
+    if !dialog && !idle { preview() }
+    if !dialog && idle && width >= 876 && (numeric || d.phase >= 4 || !d.local.isEmpty) {
+      let w: CGFloat = numeric ? 204 : 240
+      let h: CGFloat = numeric ? 192 : d.phase >= 4 ? 92 : 153
+      panel(width - w - 24, 24, w, h) {
+        label("Параметры", 12, 20, w - 24, nil, 12, true)
+        fill(CGRect(x: 0, y: 40, width: w, height: 1), line)
+        label("Жду данные", 12, 66, w - 24, muted)
+      }
+    }
     camera()
     if !dialog { dock() }
   }
@@ -175,8 +185,8 @@ extension DesktopView {
       let names = [
         "Ладонь", "Щипок", "Указательный палец", "Два пальца", "Палец вверх", "Кулак", "Кисть",
       ]
-      let pose = d.hands.first.map { names[Int($0[0])] } ?? "Покажи руку"
-      let count = ["Нет рук", "1 кисть", "2 кисти"][d.hands.count]
+      let pose = idle ? "Ожидание" : d.hands.first.map { names[Int($0[0])] } ?? "Покажи руку"
+      let count = idle ? "" : ["Нет рук", "1 кисть", "2 кисти"][d.hands.count]
       label(zones ? pose : "", 105, 20, w - 150, muted, 11, false, .right)
       border(CGRect(x: w - 26, y: 19, width: 10, height: 8), muted, 1)
       border(CGRect(x: w - 24, y: 13, width: 6, height: 6), muted, 3)
@@ -189,6 +199,12 @@ extension DesktopView {
         for y in stride(from: 6, to: Int(size.height), by: 10) {
           dot(CGPoint(x: x, y: y), 1.2, rgb(0x414141))
         }
+      }
+      if idle {
+        label("Жду кадр", 0, size.height / 2, size.width, rgb(0xBCBCBC), 12, false, .center)
+        c.restoreGState()
+        label("Отслеживание на паузе", 12, h - 20, w - 24, muted)
+        return
       }
       let fw = min(size.width, size.height * d.aspect)
       let fh = fw / d.aspect
@@ -323,6 +339,12 @@ extension DesktopView {
     c.scaleBy(x: scale, y: scale)
     defer { c.restoreGState() }
     panel(0, 0, w, h) {
+      if idle {
+        label("Жду кадр с камеры", 12, h / 2 - 9, w - 24, nil, 12, true, .center)
+        label(
+          "Управление продолжится автоматически", 12, h / 2 + 10, w - 24, muted, 11, false, .center)
+        return
+      }
       if !actions && !choosing {
         let tools = [
           ["open"], ["point"], ["pinch"], ["pinch", "pinch"], ["open", "pinch"], ["thumb"],

@@ -43,7 +43,10 @@ export function connection(
     live = false
   let awaitingMain = false
   let aimStatus = 'нет указания'
-  let aimCount = 0
+  let aimCount = 0,
+    cleared = 0,
+    gaps = 0,
+    dropped = 0
   let visibleAim = false
   let editor: number[] | undefined
   function inEditor() {
@@ -53,6 +56,9 @@ export function connection(
     return editor.length === 4 && editor.every((v, i) => Math.abs(v - rect[i]) <= 3)
   }
   function overlay(state?: State) {
+    // Срок действия позы и срок жизни окна независимы. Только явный выход
+    // из режима, потеря фокуса редактора или остановка должны снять панели.
+    const pinned = state?.ready && state.active && state.handsFree && stage === 'ready' && inEditor()
     const packet =
       state &&
       stage === 'ready' &&
@@ -68,7 +74,9 @@ export function connection(
             )
           : aimPacket(state, window, Date.now())
         : undefined
+    if (!packet && pinned) return
     if (!packet && !visibleAim) return
+    if (!packet) cleared++
     if (packet) aimCount++
     visibleAim = !!packet
     try {
@@ -104,7 +112,7 @@ export function connection(
     old?.close()
     send({ type: 'disconnect' })
     editor = undefined
-    aimCount = 0
+    aimCount = cleared = gaps = dropped = 0
     aimStatus = 'нет указания'
     update('offline', error)
   }
@@ -176,9 +184,12 @@ export function connection(
           return
         }
         if (typeof m === 'string' && m.startsWith('aim') && (stage === 'ready' || stage === 'calibration')) {
+          if (m === 'aimIdle') gaps++
+          if (['aimWindow', 'aimBounds', 'aimScreen'].includes(m)) dropped++
           aimStatus = (
             {
               aimShown: 'виден',
+              aimIdle: 'жду кадр',
               aimInactive: 'Figma в фоне',
               aimWindow: 'нет окна',
               aimBounds: 'границы окна',
@@ -258,6 +269,16 @@ export function connection(
     restart,
     check,
     inEditor,
-    aimInfo: () => 'отправлено ' + aimCount + ' · указатель: ' + aimStatus,
+    aimInfo: () =>
+      'отправлено ' +
+      aimCount +
+      ' · указатель: ' +
+      aimStatus +
+      ' · пауз кадров ' +
+      gaps +
+      ' · снятий ' +
+      cleared +
+      ' · ошибок окна ' +
+      dropped,
   }
 }

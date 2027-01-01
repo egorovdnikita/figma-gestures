@@ -76,7 +76,7 @@ enum Command: Equatable {
   }
 }
 enum Status: String {
-  case aimShown, aimInactive, aimWindow, aimBounds, aimScreen, aimLate
+  case aimShown, aimIdle, aimInactive, aimWindow, aimBounds, aimScreen, aimLate
   case online, permission, running, denied, missing, busy, stopped, probe, occupied
 }
 struct Pose: Codable {

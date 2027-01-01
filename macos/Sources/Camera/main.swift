@@ -54,7 +54,7 @@ server.checkEditor = { reply in
 }
 server.onAim = { value, report in
   DispatchQueue.main.async {
-    if let status = overlay.update(value) { report(status) }
+    if let status = overlay.update(value, onIdle: { report(.aimIdle) }) { report(status) }
   }
 }
 server.start()

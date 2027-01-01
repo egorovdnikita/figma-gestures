@@ -15,6 +15,22 @@ func tests() throws {
   check(aim.canvas(in: aim.window.offsetBy(dx: 80, dy: 0), backing: 1) == nil, "другое окно")
   check(Aim.samePosition(aim.window, aim.window.offsetBy(dx: 1, dy: -1)), "дробный сдвиг холста")
   check(!Aim.samePosition(aim.window, aim.window.offsetBy(dx: 20, dy: 0)), "перемещение окна")
+  let sample: [String: Any] = [
+    "base": geometry, "panel": [497,24,352,96,0], "mode": 1, "phase": 0, "hands": [], "aspect": 1.7778,
+    "index": -1, "armed":true, "point":true, "parent":false, "holding":false, "progress":0, "edge":0,
+    "step":1,"before":0,"value":0,"preview":false,"valid":false,"vertical":false,"measure":[],
+    "zoom":1,"typeface":[],"original":[],"local":[],"selected":[],"radius":0,"children":[],
+    "draft":[],"cursor":[],"shape": -1,"blocked":false,"dark":true
+  ]
+  let packet = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:sample))
+  guard case .aim(let value?) = try Command.decode(packet) else {fatalError()}
+  check(value.presentation(at:stamp+200) == .live, "свежая схема")
+  for delay: Int64 in [201, 500, 1000, 2000] {
+    check(value.presentation(at:stamp+delay) == .panels, "пауза распознавания не закрывает панели")
+    check(aim.presentation(at:stamp+delay) == .hidden, "запоздалое кольцо убрано")
+  }
+  check(value.presentation(at: stamp-51) == .hidden, "не показывать будущие кадры")
+  check(!value.sameWindow(aim.window.offsetBy(dx: 18, dy: 0)), "не рисовать поверх другого окна")
   var retina = geometry
   retina[5] = 2
   check(try Aim(retina).canvas(in: aim.window, backing: 2) == aim.canvas(in: aim.window, backing: 1), "Retina")

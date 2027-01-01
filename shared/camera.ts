@@ -12,6 +12,7 @@ export type Control =
   'start' | 'stop' | 'show' | 'hide' | 'pong' | 'clearAim' | `aim:${string}` | `hud:${string}`
 export const statuses = [
   'aimShown',
+  'aimIdle',
   'aimInactive',
   'aimWindow',
   'aimBounds',
