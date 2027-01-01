@@ -779,3 +779,35 @@ test('Авто · координаты доступны только до щип
   hold(1)
   assert.equal(h.state.map?.viewport, undefined)
 })
+
+test('Авто · из Cover в Card за 0,7 с двумя указательными без перемещения и записи', async () => {
+  const { h, hold } = await setup()
+  const cover = h.card.children[1]
+  Object.assign(cover, {
+    name: 'Cover',
+    parent: h.card,
+    locked: false,
+    absoluteTransform: [
+      [1, 0, 12],
+      [0, 1, 48],
+    ],
+    absoluteBoundingBox: { x: 12, y: 48, width: 100, height: 28 },
+  })
+  const point = hand('point', 0.08)
+  hold(9, point)
+  assert.equal(h.state.map?.candidate, 'Cover')
+  assert.equal(h.state.map?.ancestor, 'Card')
+  assert.equal(h.page.selection[0], h.card)
+  hold(6, hand('pinch', 0.08))
+  assert.equal(h.page.selection[0], cover)
+  h.events.selectionchange()
+  hold(5, open)
+  const second = hand('point', 0.7, 2)
+  hold(17, point, second)
+  assert.equal(h.page.selection[0], cover)
+  hold(3, point, second)
+  assert.equal(h.page.selection[0], h.card)
+  assert.equal(h.commits, 0)
+  assert.equal(h.card.x, 0)
+  assert.equal(cover.x, 12)
+})
