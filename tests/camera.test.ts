@@ -461,3 +461,75 @@ test('Перекрытие ладоней и подмена сторон бло�
   assert.deepEqual(read(pair(0), 700), [])
   assert.ok(read(pair(0.12), 740).every((id) => !ids.includes(id)))
 })
+
+function unevenPair(weakerSide: string, ratio: number) {
+  return ['Left', 'Right'].map((side) => {
+    const d = example(pinch, side, side === 'Right' ? 260 : -260)
+    if (side === weakerSide) {
+      const p = d.points
+      const palm = Math.hypot((p[5].x - p[17].x) * 1280, (p[5].y - p[17].y) * 720)
+      p[4] = { x: p[8].x + ((side === 'Right' ? 1 : -1) * ratio * palm) / 1280, y: p[8].y }
+    }
+    return d
+  })
+}
+
+test('Щипки разной плотности. Вторая кисть подтверждает контакт по своим точкам в любом порядке', () => {
+  for (const side of ['Left', 'Right']) {
+    const tracker = new Tracker()
+    const pair = unevenPair(side, 0.3)
+    const sample = (at: number) => tracker.update(at % 80 === 0 ? pair : [...pair].reverse(), 1280, 720, at)
+    const count = (obs: Observed[]) => obs.filter((o) => o.hand.pose === 'pinch').length
+    assert.equal(count(sample(0)), 1)
+    assert.equal(count(sample(40)), 1)
+    const result = sample(120)
+    assert.equal(count(result), 2)
+    for (const { hand: h, points: p } of result) {
+      near(h.x, (p[4].x + p[8].x) / 2)
+      near(h.y, (p[4].y + p[8].y) / 2)
+    }
+    const solo = pair.filter((d) => d.side === side)
+    assert.equal(count(tracker.update(solo, 1280, 720, 160)), 0)
+    assert.equal(count(sample(200)), 1)
+    assert.equal(count(sample(240)), 1)
+    assert.equal(count(sample(320)), 2)
+    assert.deepEqual(tracker.update([], 1280, 720, 360), [])
+    assert.equal(count(sample(400)), 1)
+  }
+})
+
+test('Вторая поза не подменяется щипком при кулаке, открытой ладони, разведённых пальцах и слабых точках', () => {
+  for (const other of ['open', 'fist', 'apart', 'weak', 'point', 'duplicate', 'both']) {
+    const tracker = new Tracker()
+    const [a, b] = unevenPair('Right', other === 'apart' ? 0.47 : 0.3)
+    if (other === 'open' || other === 'fist') {
+      const d = hand('Right')
+      d.points.forEach((p) => (p.x -= 0.2))
+      if (other === 'fist') fold(d, 8, 12, 16, 20)
+      d.points[4] = { x: d.points[8].x + (other === 'fist' ? 0 : (0.3 * 120) / 1280), y: d.points[8].y }
+      b.points = d.points
+    }
+    if (other === 'weak') b.score = 0.1
+    if (other === 'point') b.points = example(fingers, 'Right', 260).points
+    if (other === 'duplicate') b.side = a.side
+    if (other === 'both') a.points = unevenPair('Left', 0.3)[0].points
+    for (let t = 0; t < 1000; t += 40) {
+      const frame = tracker.update([a, b], 1280, 720, t)
+      assert.ok(frame.filter((o) => o.hand.pose === 'pinch').length < 2, other)
+    }
+  }
+})
+
+test('Подсказка называет сторону зеркального кадра, а не порядок получения рук', async () => {
+  const { secondPinchHint } = await import('../controller/pair')
+  for (const side of ['Left', 'Right']) {
+    const tracker = new Tracker()
+    const input = unevenPair(side, 0.3)
+    const pair = tracker.update(input, 1280, 720, 0)
+    const expected = side === 'Left' ? /слева/ : /справа/
+    assert.match(secondPinchHint(pair), expected)
+    assert.match(secondPinchHint(pair.reverse()), expected)
+    tracker.update(input, 1280, 720, 40)
+    assert.equal(secondPinchHint(tracker.update(input, 1280, 720, 80)), '')
+  }
+})

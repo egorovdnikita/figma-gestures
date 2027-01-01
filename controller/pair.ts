@@ -1,4 +1,15 @@
 import type { Hand } from '../shared/types'
+import type { Observed } from './tracking'
+
+// Сторона в зеркальном превью, независимо от метки Vision и порядка рук.
+export function secondPinchHint(observations: Observed[]) {
+  const held = observations.find((o) => o.hand.pose === 'pinch')
+  const free = observations.find((o) => o.hand.pose !== 'pinch')
+  if (!held || !free) return ''
+  const dx = free.points[9].x - held.points[9].x
+  if (Math.abs(dx) < 0.08) return 'Для размера разведи кисти в стороны'
+  return dx > 0 ? 'Для размера добавь щипок справа' : 'Для размера добавь щипок слева'
+}
 
 // Видимость пары и совпадение ID — разные величины. Если Vision отдаёт
 // одну кисть, нельзя заключить, что это именно перекрытие.

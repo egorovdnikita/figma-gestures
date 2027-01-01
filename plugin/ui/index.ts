@@ -1,4 +1,4 @@
-import { PairStats } from '../../controller/pair'
+import { PairStats, secondPinchHint } from '../../controller/pair'
 import { Hold, defaultSteps } from '../../shared/handsFree'
 import { Tracker, prompts } from '../../controller/tracking'
 import { handView } from '../../controller/visual'
@@ -223,7 +223,7 @@ function sample(s: Sample) {
     hands.length === 2 && pinches === 2
       ? 'Размер · оба щипка. Удержи 0,2 с'
       : hands.length === 2 && pinches === 1
-        ? 'Для размера сделай второй щипок'
+        ? secondPinchHint(observations)
         : hands.length === 2
           ? 'Ладони — масштаб. Два щипка — размер слоя'
           : ''
@@ -377,7 +377,7 @@ function readout(s: State) {
     (!active && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
     (!active ? 'Для автоуправления покажи ладонь на 1 с' : '') ||
     (s.handsFree && !tracking ? 'Покажи ладонь для обзора или укажи на слой' : '') ||
-    (s.handsFree && !preview && !target.reason && gripHint) ||
+    (s.handsFree && (!preview || (mode === 'rotate' && !preview.changed)) && !target.reason && gripHint) ||
     (s.handsFree ? s.hint : '') ||
     (selecting && (map?.pointer || s.hint.startsWith('Сложная форма')) ? s.hint : '') ||
     (mode !== 'move' && target.reason) ||

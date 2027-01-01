@@ -102,6 +102,7 @@ export class Calibration {
 export class Tracker {
   overlap = false
   private tracks = new Map<string, Track>()
+  private contact?: { id: number; peer: number; since: number; last: number; frames: number }
   private next = 1
   readonly calibration = new Calibration()
 
@@ -109,6 +110,7 @@ export class Tracker {
     this.overlap = conflict(detections, width, height, at, this.tracks)
     if (this.overlap && detections[0]?.side !== detections[1]?.side) detections = []
     const observed: Observed[] = []
+    let candidate: Observed | undefined
     const active = new Map<string, Track>()
     for (const { points: raw, side, score } of detections) {
       if (
@@ -216,8 +218,23 @@ export class Tracker {
             : points[9]
       const angle = (Math.atan2(-dy(17, 5), dx(17, 5)) * 180) / Math.PI
       const hand: Hand = { id, pose, x, y, angle, spread: clamp(spread, 0, 10) }
-      observed.push({ hand, points, pinch, pair })
+      const observation = { hand, points, pinch, pair }
+      observed.push(observation)
+      // При повороте кисти ширина ладони в проекции уменьшается. Для
+      // второй руки дополнительно сверяем длину от запястья до костяшки.
+      // Одной близости пальцев недостаточно: оба кончика должны сходиться
+      // вне кулака. Открытая ладонь остаётся доступной для поворота.
+      if (detections.length === 2 && !folded && (pose === 'other' || pose === 'point')) {
+        const span = Math.max(palm, Math.min(palm * 1.25, dist(0, 9) * 0.9))
+        const contact = this.contact
+        const holding = contact?.id === id && contact.frames >= 3 && contact.last - contact.since >= 80
+        const limit = holding ? Math.min(release, 0.4) : Math.min(0.35, (0.32 * span) / palm)
+        const converging = dist(4, 8) < Math.min(dist(4, 6), dist(8, 2)) * 0.75
+        const curled = forward > 0.1 && dist(8, 5) > palm * 0.2 && dist(4, 2) > palm * 0.4
+        if (pinch <= limit && converging && (grip || (curled && pinch <= close))) candidate = observation
+      }
     }
+    this.checkSecondPinch(observed, candidate, at)
     // Сохраняем только данные для сопоставления. Невидимую кисть в
     // observed не добавляем, срок отсчитываем от последней реальной точки.
     for (const [side, track] of this.tracks) {
@@ -229,5 +246,28 @@ export class Tracker {
     observed.sort((a, b) => a.hand.id - b.hand.id)
     this.calibration.update(observed, at)
     return observed
+  }
+
+  private checkSecondPinch(observed: Observed[], candidate: Observed | undefined, at: number) {
+    const peer = observed.find((o) => o.hand.pose === 'pinch')
+    const prior = this.contact
+    this.contact = undefined
+    if (!candidate || !peer || observed.length !== 2 || this.overlap) return
+    const { hand, points } = candidate
+    const same =
+      prior &&
+      prior.id === hand.id &&
+      prior.peer === peer.hand.id &&
+      at > prior.last &&
+      at - prior.last <= 120
+    const since = same ? prior.since : at
+    const frames = same ? prior.frames + 1 : 1
+    this.contact = { id: hand.id, peer: peer.hand.id, since, last: at, frames }
+    if (frames < 3 || at - since < 80) return
+    // Используем свежие кончики этой кисти. Не переносим облегчённый
+    // захват в историю одиночного щипка или в калибровку.
+    hand.pose = 'pinch'
+    hand.x = (points[4].x + points[8].x) / 2
+    hand.y = (points[4].y + points[8].y) / 2
   }
 }

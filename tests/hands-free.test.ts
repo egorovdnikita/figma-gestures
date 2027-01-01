@@ -235,50 +235,57 @@ test('Точная поправка сохраняет четверть скор
   assert.equal(h.commits, 2)
 })
 
-test('Две синтетические кисти по 21 точке меняют размер слоя без изменения масштаба холста', async () => {
-  const { Tracker } = await import('../controller/tracking')
-  const { pinch: grip, fingers } = await import('../controller/examples')
-  const { observation } = await import('../shared/camera')
-  const { h, hold } = await setup()
-  const tracker = new Tracker()
-  let t = 0
-  function pair(shape: number[][], spread: number, weak = false) {
-    const packets = ['Left', 'Right'].map((side, index) => {
-      const sign = index ? 1 : -1
-      return {
-        side,
-        joints: shape.map(([x, y], i) => [
-          (640 + sign * (spread + 3 * (x - 60))) / 1280,
-          (150 + 3 * y) / 720,
-          weak && index === 1 && i === 8 ? 0.1 : 0.96,
-        ]),
+for (const uneven of [false, true])
+  test(
+    'Две кисти по 21 точке меняют размер слоя без изменения масштаба холста' +
+      (uneven ? ' при разных щипках' : ''),
+    async () => {
+      const { Tracker } = await import('../controller/tracking')
+      const { pinch: grip, fingers } = await import('../controller/examples')
+      const { observation } = await import('../shared/camera')
+      const { h, hold } = await setup()
+      const tracker = new Tracker()
+      let t = 0
+      function pair(shape: number[][], spread: number, weak = false) {
+        const packets = ['Left', 'Right'].map((side, index) => {
+          const sign = index ? 1 : -1
+          const joints = shape.map(([x, y], i) => [
+            (640 + sign * (spread + 3 * (x - 60))) / 1280,
+            (150 + 3 * y) / 720,
+            weak && index === 1 && i === 8 ? 0.1 : 0.96,
+          ])
+          if (uneven && index === 1 && shape === grip) {
+            joints[4][0] = joints[8][0] - 38 / 1280
+            joints[4][1] = joints[8][1]
+          }
+          return { side, joints }
+        })
+        t += 40
+        const raw = observation({
+          width: 1280,
+          height: 720,
+          hands: t % 80 ? packets : packets.reverse(),
+          time: t,
+        })
+        hold(1, ...tracker.update(raw.detections, 1280, 720, t).map((o) => o.hand))
       }
-    })
-    t += 40
-    const raw = observation({
-      width: 1280,
-      height: 720,
-      hands: t % 80 ? packets : packets.reverse(),
-      time: t,
-    })
-    hold(1, ...tracker.update(raw.detections, 1280, 720, t).map((o) => o.hand))
-  }
-  for (let n = 0; n < 10; n++) pair(grip, 245)
-  assert.equal(h.state.mode, 'size')
-  assert.ok(h.state.preview)
-  for (let n = 1; n <= 8; n++) pair(grip, 245 + n * 5)
-  for (let n = 0; n < 5; n++) pair(grip, 285)
-  const before = h.state.preview.value
-  pair(grip, 285, true)
-  assert.equal(h.commits, 0)
-  for (let n = 0; n < 8; n++) pair(grip, 290)
-  assert.equal(h.state.preview?.value, before)
-  for (let n = 0; n < 9; n++) pair(fingers, 290)
-  await new Promise(setImmediate)
-  assert.equal(h.commits, 1)
-  assert.ok(h.card.width > 160)
-  assert.equal(h.figma.viewport.zoom, 1)
-})
+      for (let n = 0; n < 10; n++) pair(grip, 245)
+      assert.equal(h.state.mode, 'size')
+      assert.ok(h.state.preview)
+      for (let n = 1; n <= 8; n++) pair(grip, 245 + n * 5)
+      for (let n = 0; n < 5; n++) pair(grip, 285)
+      const before = h.state.preview.value
+      pair(grip, 285, true)
+      assert.equal(h.commits, 0)
+      for (let n = 0; n < 8; n++) pair(grip, 290)
+      assert.equal(h.state.preview?.value, before)
+      for (let n = 0; n < 9; n++) pair(fingers, 290)
+      await new Promise(setImmediate)
+      assert.equal(h.commits, 1)
+      assert.ok(h.card.width > 160)
+      assert.equal(h.figma.viewport.zoom, 1)
+    },
+  )
 
 for (const initial of ['move', 'rotate']) {
   test('Поздний второй щипок заменяет ' + initial + ' размером без лишней записи', async () => {
