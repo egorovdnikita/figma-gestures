@@ -13,6 +13,8 @@ import {
   type Snapshot,
 } from './document'
 import { Canvas } from './canvas'
+import { PaletteGesture, type Choice } from './palette'
+import { perform } from './commands'
 
 const panelSize = { width: 448, height: 704 }
 const compactSize = { width: 384, height: 208 }
@@ -74,6 +76,9 @@ function notice(message?: string, ms = 3000) {
   noticeUntil = Date.now() + ms
 }
 const actionHold = new Hold()
+const menuHold = new Hold()
+let palette: PaletteGesture | undefined
+let ownSelection: string | undefined
 const emptyAfterFocus = new Hold()
 let autoHint = ''
 let lastCommand = ''
@@ -88,6 +93,9 @@ let moving: ReturnType<typeof liveMove> | undefined
 let fineUntil = 0,
   fine = false
 function clear(wait = false) {
+  palette = undefined
+  menuHold.reset()
+  state.palette = undefined
   edgeUntil = 0
   zoomPair = []
   browsing = []
@@ -134,12 +142,22 @@ function updateMoveAction() {
 function render() {
   if (!uiLoaded) return
   updateMoveAction()
-  if (state.mode === 'select') canvas.sync()
+  if (state.mode === 'select' || palette?.view.phase === 'place' || palette?.view.phase === 'drag')
+    canvas.sync()
   state.map = state.mode === 'select' ? canvas.map : undefined
   state.hint = autoHint || (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
   state.edgeRemaining = edgeUntil ? Math.min(edgeGraceMs, Math.max(0, edgeUntil - Date.now())) : undefined
   state.dial = state.tracking && !autoHint && gesture.phase === 'drag' ? gesture.dial : undefined
   state.progress = autoHint ? actionHold.progress : isCanvas() ? canvas.progress : gesture.progress
+  if (palette) {
+    state.palette = palette.view
+    state.map = canvas.map
+    state.progress = palette.view.progress
+    state.hint = palette.view.hint
+  } else if (menuHold.progress) {
+    state.progress = menuHold.progress
+    state.hint = 'Удержи ладонь и указательный палец для меню'
+  }
   figma.ui.postMessage(encode(++seq, state))
 }
 function stop() {
@@ -181,6 +199,8 @@ function fail(e: unknown) {
   render()
 }
 function lose(resetGesture = true) {
+  menuHold.reset()
+  palette?.lost()
   pointerSamples.length = 0
   actionHold.reset()
   autoHint = ''
@@ -195,7 +215,11 @@ function expire() {
   // Только непрерывные свежие кадры с камеры разрешают держать правку
   // у границы. Таймеры пропавшего потока и подтверждения не меняются.
   if (edgeUntil && now < edgeUntil && state.frameTime && now - state.frameTime <= 200) return false
-  if (last && (now - last > 500 || (edgeUntil && now >= edgeUntil))) {
+  if (palette && last && now - last > 2500) {
+    closeMenu('Меню закрыто. Покажи ладонь')
+    return true
+  }
+  if (last && !palette && (now - last > 500 || (edgeUntil && now >= edgeUntil))) {
     const hadDraft = !!snap
     lose()
     clear()
@@ -350,6 +374,93 @@ function route(m: Frame): Frame | undefined {
   }
   return m
 }
+function sameView(active: PaletteGesture) {
+  const a = active.bounds,
+    b = figma.viewport.bounds
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+function closeMenu(message?: string) {
+  clear()
+  state.mode = 'browse'
+  state.step = 1
+  lastCommand = 'wake'
+  last = 0
+  canvas.invalidate()
+  refresh()
+  notice(message, 1800)
+}
+async function runChoice(menu: PaletteGesture, choice: Choice) {
+  const version = selectionVersion
+  const page = figma.currentPage.id
+  const valid = () =>
+    palette === menu &&
+    state.active &&
+    state.ready &&
+    state.tracking &&
+    version === selectionVersion &&
+    figma.currentPage.id === page &&
+    sameView(menu) &&
+    Date.now() - last <= 200
+  const before = figma.currentPage.selection.map((n) => n.id).join(',')
+  busy = true
+  try {
+    const message = await perform(choice.tool, choice.box, choice.content, valid)
+    if (palette !== menu) return
+    const after = figma.currentPage.selection.map((n) => n.id).join(',')
+    ownSelection = after !== before ? after : undefined
+    closeMenu(message || 'Команда отменена. Повтори жест')
+  } catch (error) {
+    if (palette === menu) closeMenu(error instanceof Error ? error.message : 'Команда недоступна')
+  } finally {
+    busy = false
+    render()
+  }
+}
+function commands(m: Frame & { partial?: true; edgeIds?: number[] }) {
+  if (!state.handsFree || snap) return false
+  if (!palette) {
+    const request =
+      !m.partial &&
+      !m.edgeIds &&
+      m.hands.length === 2 &&
+      m.hands.some((h) => h.pose === 'point') &&
+      m.hands.some((h) => h.pose === 'open')
+    if (!request) {
+      menuHold.reset()
+      return false
+    }
+    last = m.time
+    state.tracking = true
+    gesture.reset()
+    canvas.reset()
+    pointedAt = 0
+    actionHold.reset()
+    if (menuHold.check(m.hands.map((h) => h.id + h.pose).join(','), m.time, 550)) {
+      clear()
+      notice()
+      lastCommand = ''
+      state.mode = 'browse'
+      state.step = 1
+      refresh()
+      palette = new PaletteGesture({ ...figma.viewport.bounds })
+    }
+    return true
+  }
+  if (!sameView(palette)) {
+    closeMenu('Холст изменился. Открой меню снова')
+    return true
+  }
+  if (m.partial || !m.hands.length) {
+    lose()
+    return true
+  }
+  last = m.time
+  state.tracking = true
+  const result = palette.update(m)
+  if (result === 'cancel') closeMenu('Меню закрыто')
+  else if (result) void runChoice(palette, result)
+  return true
+}
 function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
   const age = Date.now() - m.time
   if (!state.active || busy || age > 250 || age < -50 || m.time < started || m.time <= (state.frameTime || 0))
@@ -364,6 +475,7 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
     interrupt('Масштаб изменился. Повтори жест')
     return
   }
+  if (commands(m)) return
   const edgeIds = m.edgeIds
   if (edgeIds?.length) {
     if (snap && gesture.phase === 'drag' && gesture.start.some((h) => edgeIds.includes(h.id))) {
@@ -703,6 +815,10 @@ async function handle(m: Command) {
       notice()
       break
     case 'cancel':
+      if (palette) {
+        closeMenu('Меню закрыто')
+        break
+      }
       clear(true)
       refresh()
       notice('Изменение отменено')
@@ -725,7 +841,9 @@ async function handle(m: Command) {
       }
       if (busy) {
         if (m.time > (state.frameTime || 0)) {
-          const present = gesture.hasHands(m.hands)
+          const present = palette
+            ? !m.partial && !m.edgeIds && m.hands.length === 1 && m.hands[0].pose === 'open'
+            : gesture.hasHands(m.hands)
           if (m.time - last > 200 || !present) lose()
           else if (state.tracking) last = m.time
         }
@@ -748,6 +866,11 @@ figma.ui.onmessage = (raw) => {
 function changed() {
   canvas.invalidate()
   if (busy) return
+  if (palette && (palette.view.phase === 'confirm' || palette.view.phase === 'drag')) {
+    closeMenu('Макет изменился. Открой меню снова')
+    render()
+    return
+  }
   if (snap && !(moving ? moving.current() : isCurrent(snap))) {
     interrupt('Объект изменился. Начни жест заново')
     return
@@ -759,6 +882,13 @@ let page = figma.currentPage
 page.on('nodechange', changed)
 figma.on('selectionchange', () => {
   selectionVersion++
+  const own = ownSelection
+  ownSelection = undefined
+  if (own !== undefined && figma.currentPage.selection.map((n) => n.id).join(',') === own) {
+    refresh()
+    render()
+    return
+  }
   if (!busy) {
     if (gesture.phase === 'wait' && !snap) {
       refresh()

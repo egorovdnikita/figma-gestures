@@ -77,6 +77,7 @@ export type Command =
   | ({ type: 'frame'; edgeIds?: number[]; partial?: true } & Frame)
 export interface State {
   type: 'state'
+  palette?: import('./commands').Palette
   frameTime?: number
   handsFree?: boolean
   range?: PinchRange

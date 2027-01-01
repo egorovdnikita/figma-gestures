@@ -252,3 +252,15 @@ test('Обзор — краткая ошибка позы останавлива
   frame(650, 0.4, 'open', 2)
   assert.deepEqual(view.center, after)
 })
+
+test('Выбор · пустые углы эллипса, треугольника и звезды пропускают указатель', () => {
+  for (const type of ['ELLIPSE', 'POLYGON', 'STAR']) {
+    const { layer } = setup()
+    const shape = Object.assign(layer('Shape', 50, 30, 120, 80, { type }), {
+      pointCount: type === 'STAR' ? 5 : 3,
+      innerRadius: 0.45,
+    })
+    assert.equal(inside(shape, { x: 110, y: 70 }), true, type)
+    assert.equal(inside(shape, { x: 51, y: 31 }), false, type)
+  }
+})

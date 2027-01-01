@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Hand } from '../shared/types'
+import { host } from './host'
+import { letters, shapes } from '../shared/commands'
+
+async function scene() {
+  let time = 100000
+  const h = await host(() => time)
+  const { figma, page, card } = h
+  const created: any[] = []
+  const create = (type: string) => {
+    const n = {
+      ...card,
+      type,
+      id: 'new' + created.length,
+      name: '',
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      layoutMode: 'NONE',
+      children: [],
+      fills: [],
+      characters: '',
+      resize(w: number, v: number) {
+        this.width = w
+        this.height = v
+      },
+      remove() {
+        page.children = page.children.filter((p: any) => p !== n)
+      },
+    }
+    created.push(n)
+    page.children = [...page.children, n]
+    return n
+  }
+  Object.assign(figma, {
+    createRectangle: () => create('RECTANGLE'),
+    createEllipse: () => create('ELLIPSE'),
+    createFrame: () => create('FRAME'),
+    createText: () => create('TEXT'),
+    createStar: () => create('STAR'),
+    createPolygon: () => create('POLYGON'),
+    loadFontAsync: async () => {},
+  })
+  Object.assign(card, {
+    fills: [],
+    absoluteTransform: [
+      [1, 0, 0],
+      [0, 1, 0],
+    ],
+    absoluteBoundingBox: { x: 0, y: 0, width: 160, height: 100 },
+  })
+  for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
+  const hand = (pose: Hand['pose'], x = 0.5, y = 0.5, id = 1): Hand => ({
+    pose,
+    x,
+    y,
+    id,
+    angle: 0,
+    spread: 0.4,
+  })
+  const feed = (n: number, ...hands: Hand[]) => {
+    for (let i = 0; i < n; i++) {
+      h.send({ type: 'frame', time: (time += 40), hands })
+      h.events.timer()
+    }
+  }
+  function menu() {
+    feed(17, hand('point'), hand('open', 0.2, 0.5, 2))
+    assert.equal(h.state.palette?.menu, 'main')
+  }
+  function choose(index: number, key = false) {
+    const cols = key ? 7 : 3,
+      rows = key ? 6 : 3
+    feed(7, hand('point', ((index % cols) + 0.5) / cols, (Math.floor(index / cols) + 0.5) / rows))
+    assert.equal(h.state.palette?.index, index)
+    feed(4, hand('pinch'))
+  }
+  function place() {
+    feed(7, hand('point', 0.2, 0.3))
+    feed(4, hand('pinch', 0.4, 0.45))
+  }
+  async function release() {
+    feed(6, hand('open'))
+    await new Promise(setImmediate)
+  }
+  return { h, created, hand, menu, choose, feed, place, release, advance: () => (time += 40) }
+}
+
+for (const [i, tool] of shapes.entries())
+  test('Меню · создание ' + tool + ' в текущем viewport только после отпускания', async () => {
+    const { h, created, menu, choose, place, feed, hand, release } = await scene()
+    h.figma.viewport.bounds = { x: 100, y: -200, width: 1000, height: 500 }
+    menu()
+    choose(i)
+    if (tool === 'text') {
+      choose(letters.ru.indexOf('я'), true)
+      choose(41, true)
+    }
+    assert.equal(h.state.palette?.phase, 'place')
+    place()
+    if (tool !== 'text') feed(5, hand('pinch', 0.6, 0.65))
+    assert.equal(created.length, 0)
+    assert.equal(h.commits, 0)
+    await release()
+    assert.equal(h.commits, 1, h.state.notice)
+    assert.equal(h.state.palette, undefined)
+    const n = created[0]
+    assert.equal(h.page.selection[0], n)
+    assert.deepEqual([n.x, n.y], [300, -50])
+    if (tool === 'text') assert.equal(n.characters, 'я')
+    else assert.deepEqual([n.width, n.height], [200, 100])
+    feed(18, hand('open'))
+    assert.equal(created.length, 1)
+  })
+
+test('Меню · потеря руки, смена руки, пауза, выход, фокус, выделение и масштаб исключают создание', async () => {
+  for (const reason of [
+    'missing',
+    'swap',
+    'pause',
+    'fist',
+    'blur',
+    'disconnect',
+    'selection',
+    'zoom',
+    'old',
+  ]) {
+    const { h, menu, choose, place, feed, hand, release, created } = await scene()
+    menu()
+    choose(1)
+    place()
+    if (reason === 'missing') feed(1)
+    if (reason === 'swap') feed(1, hand('open', 0.2, 0.4, 2))
+    if (reason === 'fist') feed(10, hand('fist'))
+    if (reason === 'selection') h.events.selectionchange()
+    if (reason === 'zoom') h.figma.viewport.bounds.width = 600
+    if (reason === 'old') {
+      feed(70)
+    }
+    if (reason === 'pause' || reason === 'blur' || reason === 'disconnect') h.send({ type: reason })
+    await release()
+    assert.equal(created.length, 0, reason)
+    assert.equal(h.commits, 0, reason)
+  }
+})
+test('Меню · палитра сохраняет привязки, простой цвет меняется одним действием', async () => {
+  for (const blocked of [false, true]) {
+    const { h, menu, choose, release } = await scene()
+    const node = Object.assign(h.card, {
+      boundVariables: blocked ? { fills: [{ id: 'v' }] } : {},
+      fills: [] as any[],
+    })
+    menu()
+    choose(6)
+    choose(0)
+    assert.equal(h.commits, 0)
+    await release()
+    assert.equal(h.commits, blocked ? 0 : 1)
+    assert.equal(node.fills.length, blocked ? 0 : 1)
+  }
+})
+test('Меню · набор имени на двух языках, стирание и подтверждение', async () => {
+  const { h, menu, choose, release } = await scene()
+  menu()
+  choose(7)
+  choose(6)
+  for (const key of [35, 0, 35, 36, 0, 39, 37, 1, 41]) choose(key, true)
+  assert.equal(h.card.name, 'Card')
+  await release()
+  assert.equal(h.card.name, 'Й2')
+  assert.equal(h.commits, 1)
+})
+test('Меню · масштаб, выбор соседнего слоя и отмена требуют явного отпускания', async () => {
+  const { h, menu, choose, release, hand, feed } = await scene()
+  let undo = 0
+  Object.assign(h.figma, { triggerUndo: () => undo++ })
+  menu()
+  choose(8)
+  choose(4)
+  await release()
+  assert.equal(h.figma.viewport.zoom, 1.25)
+  const sibling = { ...h.card, id: 'second' }
+  h.page.children = [h.card, sibling]
+  menu()
+  choose(8)
+  choose(7)
+  await release()
+  assert.equal(h.page.selection[0], sibling)
+  menu()
+  choose(8)
+  choose(5)
+  feed(8, hand('open'))
+  assert.equal(undo, 0)
+  feed(15, hand('open'))
+  assert.equal(undo, 1)
+})
+test('Меню · отложенная загрузка шрифта после потери фокуса не создаёт текст', async () => {
+  const { h, menu, choose, place, release, created } = await scene()
+  let done!: () => void
+  Object.assign(h.figma, { loadFontAsync: () => new Promise<void>((resolve) => (done = resolve)) })
+  menu()
+  choose(5)
+  choose(0, true)
+  choose(41, true)
+  place()
+  await release()
+  h.send({ type: 'blur' })
+  done()
+  await new Promise(setImmediate)
+  assert.equal(created.length, 0)
+})
+
+test('Меню · вторая рука за краем не блокирует указатель после вызова', async () => {
+  const { h, menu, hand, advance } = await scene()
+  menu()
+  for (let i = 0; i < 10; i++)
+    h.send({
+      type: 'frame',
+      time: advance(),
+      hands: [hand(i < 7 ? 'point' : 'pinch', 0.5, 0.16)],
+      edgeIds: [2],
+    })
+  assert.equal(h.state.palette?.tool, 'rect')
+  assert.equal(h.state.palette?.phase, 'place')
+})
+test('Меню · нельзя вызвать поверх двух щипков или одним случайным кадром', async () => {
+  const { h, feed, hand } = await scene()
+  feed(1, hand('point'), hand('open', 0.2, 0.5, 2))
+  feed(14, hand('pinch', 0.32), hand('pinch', 0.75, 0.5, 2))
+  assert.equal(h.state.mode, 'size')
+  assert.ok(h.state.preview)
+  feed(3, hand('point'), hand('open', 0.2, 0.5, 2))
+  assert.equal(h.state.palette, undefined)
+})

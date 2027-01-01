@@ -60,7 +60,9 @@ export function addDelta(values: number[], delta: number, upper = Infinity) {
   return values.map((value) => value + actual)
 }
 
-export function proportionalLimits(n: FrameNode | RectangleNode) {
+export function proportionalLimits(
+  n: Pick<FrameNode, 'width' | 'height' | 'minWidth' | 'maxWidth' | 'minHeight' | 'maxHeight'>,
+) {
   const min = Math.max(1 / n.width, 1 / n.height, (n.minWidth ?? 0) / n.width, (n.minHeight ?? 0) / n.height)
   const max = Math.min((n.maxWidth ?? Infinity) / n.width, (n.maxHeight ?? Infinity) / n.height)
   return { min, max }

@@ -87,6 +87,7 @@ const thumb = [
 const fist = fingers.map((p) => [...p])
 fist.splice(1, 8, [50, 83], [41, 64], [56, 55], [75, 56], [47, 57], [46, 39], [49, 52], [53, 61])
 export type Example =
+  | 'menu'
   | 'open'
   | 'point'
   | 'pinch'
@@ -140,7 +141,7 @@ export function illustration(canvas: HTMLCanvasElement) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
     const p = (1 - Math.cos(phase * tau)) / 2
-    const double = ['size', 'rotate', 'zoom', 'stop', 'apart'].includes(name)
+    const double = ['size', 'rotate', 'zoom', 'stop', 'apart', 'menu'].includes(name)
     const s = Math.min(h / (hero ? 173 : 130), w / (double ? 249 : 132))
     const paint = (shape: number[][], x: number, sign: number, angle = 0, color = blue) => {
       ctx.save()
@@ -170,7 +171,12 @@ export function illustration(canvas: HTMLCanvasElement) {
         ? w * (0.193 + 0.053 * p)
         : s * (54 + (['size', 'zoom', 'apart'].includes(name) ? 14 * p : 6))
       paint(pose, w / 2 - gap, -1, 0, hero ? '#54d7ce' : blue)
-      paint(name === 'rotate' ? pinch : pose, w / 2 + gap, 1, name === 'rotate' ? 0.8 * p - 0.4 : 0)
+      paint(
+        name === 'menu' ? fingers : name === 'rotate' ? pinch : pose,
+        w / 2 + gap,
+        1,
+        name === 'rotate' ? 0.8 * p - 0.4 : 0,
+      )
       if (hero && name === 'size') {
         const a = w / 2 - gap + 31 * s,
           b = w / 2 + gap - 31 * s,

@@ -7,6 +7,8 @@ import type { Sample } from '../../shared/camera'
 import { modes, type Axis, type Mode, type State } from '../../shared/types'
 import { connection, send, type Session, type Issue } from './connection'
 import { diagram } from './diagram'
+import { paletteView } from './palette'
+import { titles } from '../../shared/commands'
 import { metrics } from './metrics'
 
 const get = (id: string) => document.getElementById(id)!
@@ -67,6 +69,7 @@ let gripHint = ''
 let gripCount = ''
 let session: Session = { stage: 'connecting' }
 let compact = false
+let returnCompact = false
 
 let pending: number | undefined
 let controlsKey = ''
@@ -146,7 +149,8 @@ function camera() {
     dial.classList.toggle('left', state?.mode === 'radius')
     dial.style.setProperty('--position', Math.max(0, Math.min(100, 50 - level * 10)) + '%')
   }
-  const zones = ready && autoStart && !compact && !state?.radiusOnly && state?.target.type === 'FRAME'
+  const zones =
+    ready && !state?.palette && autoStart && !compact && !state?.radiusOnly && state?.target.type === 'FRAME'
   get('zones').hidden = get('boundaries').hidden = !zones
   if (zones) {
     const mode = state?.active && (state.tracking || state.edgeRemaining !== undefined) ? state.mode : ''
@@ -219,7 +223,8 @@ function pairing() {
 }
 function sample(s: Sample) {
   const now = performance.now()
-  const allowPartial = state?.active && state.handsFree && (state.preview || state.mode === 'browse')
+  const allowPartial =
+    state?.active && !state.palette && state.handsFree && (state.preview || state.mode === 'browse')
   const observations = tracker.update(
     s.detections,
     s.width,
@@ -499,19 +504,55 @@ function readout(s: State) {
   )
   text(
     'guideNote',
-    s.radiusOnly ? 'Радиус в любой зоне · ↑ больше  ↓ меньше' : 'Два пальца · ↑ больше  ↓ меньше',
+    !preview
+      ? 'Меню · ладонь + указательный палец'
+      : s.radiusOnly
+        ? 'Радиус в любой зоне · ↑ больше  ↓ меньше'
+        : 'Два пальца · ↑ больше  ↓ меньше',
   )
-  showGuide(
-    compact ? 'none' : 'coach',
-    example,
-    active && (tracking || resume) ? mode : undefined,
-    s.radiusOnly,
-  )
+  if (s.palette) {
+    const p = s.palette
+    const label = p.phase === 'type' ? 'Набор текста' : p.tool ? titles[p.tool] : 'Меню'
+    status('Авто · ' + label, tracking ? 'on' : 'wait')
+    text(
+      'cue',
+      p.phase === 'confirm'
+        ? 'Подтверди команду'
+        : p.phase === 'drag'
+          ? 'Проверь положение'
+          : p.phase === 'place'
+            ? 'Укажи на миниатюре'
+            : p.phase === 'type'
+              ? 'Набирай текст щипками'
+              : handCount === 1
+                ? 'Выбери команду'
+                : 'Оставь одну руку в кадре',
+    )
+    text('hint', handCount > 1 ? 'Оставь только руку с указательным пальцем' : p.hint)
+    showGuide('coach', p.phase === 'confirm' ? 'open' : p.phase === 'drag' ? 'move' : 'choose')
+    paletteView(p, s)
+  } else if (
+    s.handsFree &&
+    active &&
+    !preview &&
+    (s.hint.includes('для меню') || (!tracking && !notice && !tracker.overlap))
+  ) {
+    text('cue', 'Меню инструментов')
+    text('hint', 'Покажи ладонь и указательный палец другой руки на полсекунды')
+    showGuide(compact ? 'none' : 'coach', 'menu')
+  } else {
+    showGuide(
+      compact ? 'none' : 'coach',
+      example,
+      active && (tracking || resume) ? mode : undefined,
+      s.radiusOnly,
+    )
+  }
   get('parent').hidden = autoStart || !selecting || !map?.parent
   get('progress').hidden = !progress
   get('progress').setAttribute('aria-valuenow', String(Math.round(progress * 100)))
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
-  if (!compact) diagram(s)
+  if (!compact && !s.palette) diagram(s)
   else get('diagram').setAttribute('hidden', '')
   text('toggle', active || waitingForFocus ? 'Пауза' : autoStart ? 'Продолжить' : 'Начать')
   button('toggle').disabled = !active && !autoStart && !!target.reason
@@ -519,25 +560,35 @@ function readout(s: State) {
     'primary',
     !active && !waitingForFocus && (autoStart || !(move && (selecting || target.reason))),
   )
-  button('cancel').hidden = !preview
+  button('cancel').hidden = !preview && !s.palette
   button('apply').hidden = !!s.handsFree || !preview || mode === 'move'
   button('apply').disabled = tx === undefined || pending === tx || !preview?.changed || !active || !tracking
 }
 
 function render() {
   const ready = session.stage === 'ready' && !!state?.ready
+  const menu = ready && !!state?.palette
+  if (menu && compact) {
+    returnCompact = true
+    resize(false)
+  } else if (!menu && returnCompact) {
+    returnCompact = false
+    if (ready) resize(true)
+  }
+  get('palette').hidden = !menu
   document.body.classList.toggle('ready', ready)
   document.body.classList.toggle('hands-free', autoStart)
-  get('automatic').hidden = !ready || !autoStart || (!state?.active && !state?.handsFree)
+  get('automatic').hidden = menu || !ready || !autoStart || (!state?.active && !state?.handsFree)
   get('manual').hidden = autoStart
   get('pair').hidden = get('pairActions').hidden = ready
   document.querySelector<HTMLElement>('.controls')!.hidden = !ready || autoStart
   get('coach').hidden = !ready
   camera()
-  get('tools').hidden = get('actions').hidden = !ready
+  get('tools').hidden = !ready || menu
+  get('actions').hidden = !ready
   button('disconnect').hidden = !ready
   button('disconnect').disabled = !ready
-  button('compact').hidden = !ready
+  button('compact').hidden = !ready || menu
   button('compact').disabled = !ready
   if (state) controls(state)
   else if (!controlsKey) controls({ mode: 'gap', step: 4, axis: 'all', target: { name: '', type: '' } })

@@ -720,3 +720,102 @@ body:not(.ready) #guide canvas {
 #camera[data-edge='bottom']::after {
   border-bottom-width: 3px;
 }
+
+#palette {
+  display: grid;
+  gap: 8px;
+  margin-block: auto;
+}
+#commandValue {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#commandBoard {
+  position: relative;
+  height: 220px;
+}
+#choices {
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 4px;
+}
+#choices > div,
+#confirmation {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 5px;
+  border-radius: 9px;
+  background: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+#choices b {
+  font:
+    500 24px/26px -apple-system,
+    sans-serif;
+  color: var(--illustration);
+}
+#choices .chosen {
+  color: var(--illustration);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#choices.keyboard {
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(6, 1fr);
+}
+#choices.keyboard > div {
+  font-size: 16px;
+  border-radius: 6px;
+}
+#choices.keyboard .keyTool {
+  font-size: 11px;
+  color: var(--illustration);
+  letter-spacing: -0.2px;
+}
+#finger {
+  position: absolute;
+  pointer-events: none;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  box-shadow: 0 1px 4px #0006;
+  background: var(--accent);
+  border-radius: 50%;
+}
+#drawing {
+  display: block;
+}
+#drawing,
+#confirmation {
+  width: 100%;
+  height: 100%;
+  background: var(--secondary);
+  border-radius: 10px;
+}
+#confirmation {
+  padding: 16px;
+  text-align: center;
+  font-size: 16px;
+  gap: 10px;
+}
+#confirmValue {
+  overflow-wrap: anywhere;
+  max-height: 100px;
+  overflow: hidden;
+  font-size: 14px;
+  color: var(--muted);
+}
+.paint,
+#swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #80808055;
+}

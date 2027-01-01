@@ -1,7 +1,7 @@
 import type { Axis, Box, Change, Mode, Preview, Target } from '../../shared/types'
 import { addDelta, basis, centered, identity, localVector, proportionalLimits, wrap } from './geometry.ts'
 
-type Editable = FrameNode | RectangleNode
+type Editable = FrameNode | RectangleNode | EllipseNode | PolygonNode | StarNode | TextNode
 const VARIABLE = 'Значение связано с переменной. Измени его в Figma'
 const CHANGED = 'Объект изменился. Начни жест заново'
 const MISMATCH = 'Figma не приняла значение. Изменения отменены'
@@ -32,7 +32,14 @@ function checkAccess(node: SceneNode) {
 }
 
 function editable(n: BaseNode): n is Editable {
-  return n.type === 'FRAME' || n.type === 'RECTANGLE'
+  return (
+    n.type === 'FRAME' ||
+    n.type === 'RECTANGLE' ||
+    n.type === 'ELLIPSE' ||
+    n.type === 'POLYGON' ||
+    n.type === 'STAR' ||
+    n.type === 'TEXT'
+  )
 }
 
 export function eligible(node: SceneNode): node is Editable {
@@ -52,7 +59,7 @@ function parameters(mode: Mode, axis: Axis): readonly Parameter[] {
 
 function read(node: Editable, field: Parameter) {
   if (node.type === 'FRAME') return node[field]
-  if (field in node) return node[field as (typeof corners)[number]]
+  if (node.type === 'RECTANGLE' && field in node) return node[field as (typeof corners)[number]]
   throw new Error(CHANGED)
 }
 
@@ -84,6 +91,7 @@ function checkOperation(n: Editable, mode: Mode, axis: Axis): string | undefined
     return
   }
   if (mode === 'radius') {
+    if (n.type !== 'FRAME' && n.type !== 'RECTANGLE') return 'Радиус доступен для фреймов и прямоугольников'
     if (corners.some((k) => n[k] > Math.min(n.width, n.height) / 2))
       return 'Радиус больше половины короткой стороны. Уменьши его в Figma'
     return
@@ -164,12 +172,12 @@ function describe(node: SceneNode, mode: Mode, axis: Axis): Target {
   if (mode === 'browse' || mode === 'select') return target
   const access = checkAccess(node)
   if (access || !editable(node)) {
-    target.reason = access || 'Выбери фрейм или прямоугольник'
+    target.reason = access || 'Выбери фрейм, фигуру или текст'
     target.locked ||= !!access?.includes('заблокирован')
     return target
   }
   target.reason = checkOperation(node, mode, axis)
-  target.radii = corners.map((key) => node[key])
+  if (node.type === 'FRAME' || node.type === 'RECTANGLE') target.radii = corners.map((key) => node[key])
   if (!target.reason) target.value = label(node, mode, axis)
   if (node.type === 'FRAME') {
     target.vertical = node.layoutMode === 'VERTICAL'
@@ -461,7 +469,7 @@ function writes(node: Editable, s: Snapshot, plan: Plan): Write[] {
         get: () => [read(node, key)],
         set: ([v]) => {
           if (node.type === 'FRAME') node[key] = v
-          else node[key as (typeof corners)[number]] = v
+          else if (node.type === 'RECTANGLE') node[key as (typeof corners)[number]] = v
         },
       })
     })

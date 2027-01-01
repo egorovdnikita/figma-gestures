@@ -1,3 +1,4 @@
+import { menus, titles, letters } from './commands'
 import { edgeGraceMs, modes, poses, type Command, type State, type PinchRange } from './types'
 export const PORT = 38471
 // Валидатор Desktop не принимает числовой хост в devAllowedDomains.
@@ -63,6 +64,22 @@ function geometry(t: any) {
     obj(t) && (!t.box || box(t.box)) && (!t.children || (Array.isArray(t.children) && t.children.every(box)))
   )
 }
+function validPalette(p: Obj) {
+  return (
+    obj(p) &&
+    Object.keys(menus).includes(p.menu) &&
+    ['menu', 'place', 'drag', 'type', 'confirm'].includes(p.phase) &&
+    typeof p.hint === 'string' &&
+    between(p.progress, 0, 1) &&
+    (p.tool === undefined || Object.keys(titles).includes(p.tool)) &&
+    (p.index === undefined || (Number.isInteger(p.index) && between(p.index, 0, 41))) &&
+    (p.cursor === undefined || (obj(p.cursor) && between(p.cursor.x, 0, 1) && between(p.cursor.y, 0, 1))) &&
+    (p.draft === undefined || box(p.draft)) &&
+    (p.keyboard === undefined || Object.keys(letters).includes(p.keyboard)) &&
+    (p.content === undefined || (typeof p.content === 'string' && p.content.length <= 512)) &&
+    (p.upper === undefined || typeof p.upper === 'boolean')
+  )
+}
 function valid(dest: keyof Routes, b: Obj): boolean {
   const plain = (...names: string[]) => exact(b, 'type') && names.includes(b.type)
   switch (dest) {
@@ -97,6 +114,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'ui':
       return (
         b.type === 'state' &&
+        (b.palette === undefined || validPalette(b.palette)) &&
         (b.range === undefined || validRange(b.range)) &&
         (b.radiusOnly === undefined || typeof b.radiusOnly === 'boolean') &&
         (b.handsFree === undefined || typeof b.handsFree === 'boolean') &&

@@ -12,6 +12,25 @@ export function inside(node: SceneNode, p: Point) {
   if (Math.abs(m[0][0] * m[1][1] - m[0][1] * m[1][0]) < 1e-8) return false
   const v = localVector(m, p.x - m[0][2], p.y - m[1][2])
   if (v.x < 0 || v.x > node.width || v.y < 0 || v.y > node.height) return false
+  if (node.type === 'ELLIPSE') return Math.hypot((2 * v.x) / node.width - 1, (2 * v.y) / node.height - 1) <= 1
+  if (node.type === 'STAR' || node.type === 'POLYGON') {
+    // Выбираем видимую часть фигуры, пропуская пустые углы её рамки.
+    const star = node.type === 'STAR'
+    const count = node.pointCount * (star ? 2 : 1)
+    let inside = false
+    let x = node.width / 2,
+      y = 0
+    for (let i = 1; i <= count; i++) {
+      const angle = (2 * Math.PI * i) / count
+      const r = star && i % 2 ? node.innerRadius : 1
+      const nx = (node.width * (1 + r * Math.sin(angle))) / 2
+      const ny = (node.height * (1 - r * Math.cos(angle))) / 2
+      if (y > v.y !== ny > v.y && v.x < x + ((nx - x) * (v.y - y)) / (ny - y)) inside = !inside
+      x = nx
+      y = ny
+    }
+    return inside
+  }
   if (node.type === 'RECTANGLE' || node.type === 'FRAME') {
     const left = v.x < node.width / 2,
       top = v.y < node.height / 2
