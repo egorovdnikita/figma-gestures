@@ -66,6 +66,8 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'ready',
           'start',
           'handsFree',
+          'awaitFocus',
+          'focus',
           'pause',
           'cancel',
           'parent',

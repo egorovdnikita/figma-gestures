@@ -129,7 +129,7 @@ function camera() {
   link.show(show)
   get('cameraBar').hidden = !ready
   get('calibrate').hidden = autoStart || !!state?.active
-  get('settings').hidden = !!state?.active
+  get('settings').hidden = !!state?.active || !!state?.handsFree
   text('settings', autoStart ? 'Настройки' : 'К жестам')
   text('show', show ? 'Скрыть камеру' : 'Показать камеру')
   get('calibration').hidden = !calibrating
@@ -206,6 +206,14 @@ function sample(s: Sample) {
   }
   if (session.stage !== 'ready' || !state?.ready || document.hidden) return
   const focused = document.hasFocus()
+  if (state.handsFree && !state.active && focused) {
+    send({ type: 'focus' })
+    return
+  }
+  if (state.handsFree && state.active && !focused) {
+    send({ type: 'blur' })
+    return
+  }
   const pinches = hands.filter((h) => h.pose === 'pinch').length
   gripCount = hands.length
     ? (hands.length === 1 ? '1 кисть' : '2 кисти') + ' · ' + ['0 щипков', '1 щипок', '2 щипка'][pinches]
@@ -235,10 +243,6 @@ function sample(s: Sample) {
     videoLatched = true
     requested = !requested
     render()
-  }
-  if (state.handsFree && !focused) {
-    send({ type: 'blur' })
-    return
   }
   send({ type: 'frame', time: s.time, hands: state.active ? hands : [] })
 }
@@ -290,6 +294,7 @@ function moveShortcut(s: State) {
 
 function readout(s: State) {
   const { active, target, mode, preview, map, tx, tracking, notice } = s
+  const waitingForFocus = s.handsFree && !active
   text(
     'zones',
     s.radiusOnly
@@ -304,15 +309,17 @@ function readout(s: State) {
   else if (tracking) lastTracked = now
   const visible = now - lastTracked < 150
   status(
-    tracker.overlap
-      ? 'Разведи руки'
-      : s.handsFree
-        ? 'Авто · ' + names[mode]
-        : active
-          ? visible
-            ? 'Вручную · ' + names[mode]
-            : 'Ищу руку'
-          : 'Камера включена · Пауза',
+    waitingForFocus
+      ? 'Авто · Ожидание'
+      : tracker.overlap
+        ? 'Разведи руки'
+        : s.handsFree
+          ? 'Авто · ' + names[mode]
+          : active
+            ? visible
+              ? 'Вручную · ' + names[mode]
+              : 'Ищу руку'
+            : 'Камера включена · Пауза',
     active && visible ? 'on' : 'wait',
   )
   const selecting = mode === 'select'
@@ -363,6 +370,7 @@ function readout(s: State) {
   const startHint = move && describeMove && !active ? '«Переместить» сразу включит управление.' : ''
   const guidance = [selectionHint, layoutHint, startHint].filter(Boolean).join(' ')
   const hint =
+    (waitingForFocus ? 'Вернись в панель. Обзор включится сам' : '') ||
     (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
     (tracker.overlap ? 'Кисти перекрылись. Разведи руки' : '') ||
     (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
@@ -396,13 +404,13 @@ function readout(s: State) {
   get('progress').setAttribute('aria-valuenow', String(Math.round(progress * 100)))
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
   if (!compact) diagram(s)
-  text('toggle', active ? 'Пауза' : autoStart ? 'Продолжить' : 'Начать')
+  text('toggle', active || waitingForFocus ? 'Пауза' : autoStart ? 'Продолжить' : 'Начать')
   if (s.handsFree && ['browse', 'move', 'rotate', 'size'].includes(mode)) text('layerType', gripCount)
   else if (requested && !compact) text('layerType', names[mode])
   button('toggle').disabled = !active && !autoStart && !!target.reason
   button('toggle').classList.toggle(
     'primary',
-    !active && (autoStart || !(move && (selecting || target.reason))),
+    !active && !waitingForFocus && (autoStart || !(move && (selecting || target.reason))),
   )
   button('cancel').hidden = !preview
   button('apply').hidden = !!s.handsFree || !preview || mode === 'move'
@@ -461,7 +469,7 @@ const link = connection(
     state = next
     if (firstReady && session.stage === 'ready') {
       if (!tracker.calibration.ready) tracker.calibration.useRange(next.range)
-      if (startOnReady && !document.hidden && document.hasFocus()) send({ type: 'handsFree' })
+      if (startOnReady) send({ type: !document.hidden && document.hasFocus() ? 'handsFree' : 'awaitFocus' })
       startOnReady = false
     }
     if (next.handsFree) autoStart = true
@@ -581,7 +589,7 @@ function apply(event: MouseEvent | KeyboardEvent) {
 }
 
 button('toggle').onclick = (event) => {
-  send({ type: state?.active ? 'pause' : autoStart ? 'handsFree' : 'start' })
+  send({ type: state?.active || state?.handsFree ? 'pause' : autoStart ? 'handsFree' : 'start' })
   if (event.detail) document.body.focus()
 }
 button('cancel').onclick = () => send({ type: 'cancel' })

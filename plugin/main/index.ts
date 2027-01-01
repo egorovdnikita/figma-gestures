@@ -72,6 +72,7 @@ function notice(message?: string, ms = 3000) {
   noticeUntil = Date.now() + ms
 }
 const actionHold = new Hold()
+const emptyAfterFocus = new Hold()
 let autoHint = ''
 let lastCommand = ''
 let pointedAt = 0
@@ -133,6 +134,7 @@ function render() {
 }
 function stop() {
   clear()
+  emptyAfterFocus.reset()
   state.handsFree = false
   lastCommand = ''
   pairedAt = 0
@@ -147,6 +149,7 @@ function refresh() {
     figma.currentPage.selection.length === 1 &&
     (node.type === 'RECTANGLE' || (node.type === 'FRAME' && node.layoutMode === 'NONE'))
   state.target = inspect(state.mode, state.axis)
+  if (state.mode === 'browse') state.target.value = Math.round(figma.viewport.zoom * 100) + '%'
   if (state.target.reason && state.active && !state.handsFree) stop()
 }
 function interrupt(message?: string) {
@@ -196,6 +199,14 @@ function route(m: Frame): Frame | undefined {
   const { hands, time } = m
   const [h] = hands
   autoHint = ''
+  // Жест, который уже был зажат при возвращении в окно, не начинает правку.
+  if (lastCommand === 'wake') {
+    if (!hands.every((x) => x.pose === 'open' || x.pose === 'point')) {
+      autoHint = 'Раскрой ладонь перед новым жестом'
+      return
+    }
+    lastCommand = ''
+  }
   if (hands.length === 2) pairedAt = time
   const ids = hands.map((x) => x.id).join(',')
   const fist = hands.length === 1 && h.pose === 'fist'
@@ -333,9 +344,12 @@ function frame(m: Frame) {
   expire()
   state.frameTime = m.time
   if (!m.hands.length) {
+    // Один пропуск распознавания не должен разрешить старый щипок.
+    if (lastCommand === 'wake' && emptyAfterFocus.check('empty', m.time, 200)) lastCommand = ''
     lose()
     return
   }
+  emptyAfterFocus.reset()
   if (snap && zoom !== figma.viewport.zoom) {
     interrupt('Масштаб изменился. Повтори жест')
     return
@@ -516,15 +530,21 @@ async function handle(m: Command) {
     case 'compact':
       figma.ui.resize(328, m.compact ? 128 : 480)
       return
+    case 'awaitFocus':
+    case 'focus':
     case 'handsFree':
       if (!state.ready || busy || state.active) return
+      // handsFree без active означает временный уход из окна. Команда
+      // focus не может отменить ручную паузу или оживить прежний сеанс.
+      if (m.type === 'focus' && !state.handsFree) return
       clear()
       notice()
+      lastCommand = m.type === 'focus' ? 'wake' : ''
       state.handsFree = true
       state.mode = 'browse'
       state.step = 1
       state.axis = 'all'
-      state.active = true
+      state.active = m.type !== 'awaitFocus'
       state.frameTime = undefined
       started = Date.now()
       refresh()
@@ -576,8 +596,12 @@ async function handle(m: Command) {
       if (m.type === 'blur' && state.mode !== 'move' && !state.handsFree) return
       if (state.handsFree) {
         stop()
+        state.handsFree = true
+        state.mode = 'browse'
+        state.step = 1
+        state.axis = 'all'
         refresh()
-        notice('Пауза. Вернись в панель и покажи ладонь', 2000)
+        notice()
       } else if (state.mode === 'browse') {
         // От скрытой панели нет кадров. При возврате нужен новый захват ладони.
         lose()

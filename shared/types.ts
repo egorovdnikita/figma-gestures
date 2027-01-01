@@ -51,6 +51,8 @@ export type Command =
         | 'ready'
         | 'start'
         | 'handsFree'
+        | 'awaitFocus'
+        | 'focus'
         | 'pause'
         | 'cancel'
         | 'parent'
