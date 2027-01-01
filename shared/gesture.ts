@@ -148,13 +148,13 @@ export class Gesture {
           : 'Двигай кисть. Отпусти щипок для проверки'
         : 'Измени положение и отпусти щипок'
   }
-  // Одна отметка — 7,5% высоты кадра. Положение костяшки среднего пальца
+  // Одна отметка — 8,5% высоты кадра. Положение костяшки среднего пальца
   // не зависит от того, насколько широко раздвинуты кончики пальцев.
   private adjustLayout(y: number, step: number, t: number) {
-    const position = (this.start[0].y - y) / 0.075
+    const position = (this.start[0].y - y) / 0.085
     const offset = position - this.level
     const next = Math.abs(offset) >= 0.7 ? Math.round(position) : this.level
-    if (this.stepHold.check(next !== this.level ? String(next) : '', t, 80)) {
+    if (this.stepHold.check(next !== this.level ? String(next) : '', t, 110)) {
       this.level = next
     }
     this.change.delta = this.offset.delta + this.level * step
@@ -182,9 +182,15 @@ export class Gesture {
     // Медиана убирает рывок кончиков в момент отпускания. Небольшое
     // дрожание вокруг уже показанной позиции не меняет ни одну из осей.
     const axis = (key: 'x' | 'y', size: number, tolerance: number) => {
-      const value =
-        this.motion.length === 3 ? this.motion.map((p) => p[key]).sort((a, b) => a - b)[1] : hand[key]
-      if (Math.abs(value - this.position[key]) > tolerance) this.position[key] = value
+      const values = this.motion.map((p) => p[key]).sort((a, b) => a - b)
+      const value = values.length === 3 ? values[1] : hand[key]
+      // После сдвига сглаживание догоняет руку малыми шагами. Учитываем
+      // остаток, только если три свежих измерения почти совпали.
+      const settled =
+        this.position[key] !== this.start[0][key] &&
+        values.length === 3 &&
+        values[2] - values[0] < tolerance / 4
+      if (Math.abs(value - this.position[key]) > tolerance || settled) this.position[key] = value
       const scale = this.fine ? size / 4 : size
       return Math.round(((this.position[key] - this.start[0][key]) * scale) / step) * step
     }

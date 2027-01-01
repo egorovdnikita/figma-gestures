@@ -563,3 +563,92 @@ test('Точность. От 21 точки до шага ±4 px при 20 и 30 
     }
   }
 })
+
+test('При выходе за каждый из четырёх краёв можно вернуться ближе к центру той же кистью', async () => {
+  const { nearestEdge } = await import('../controller/tracking')
+  for (const [dx, dy, border] of [
+    [-530, 0, 'right'],
+    [485, 0, 'left'],
+    [0, -240, 'top'],
+    [0, 150, 'bottom'],
+  ] as const) {
+    const tracker = new Tracker()
+    const raw = hand()
+    raw.points.forEach((p) => {
+      p.x += dx / 1280
+      p.y += dy / 720
+    })
+    const first = detect(tracker, raw, 0)
+    assert.equal(nearestEdge(first.points, 1280, 720), border)
+    for (let t = 40; t < 1480; t += 40) {
+      assert.deepEqual(tracker.update([], 1280, 720, t), [])
+      assert.deepEqual(tracker.edgeIds, [first.hand.id])
+    }
+    const back = detect(tracker, hand(), 1480)
+    assert.equal(back.hand.id, first.hand.id, border)
+    assert.deepEqual(tracker.edgeIds, [])
+    near(back.hand.x, 0.5)
+  }
+})
+
+test('Край не позволяет продолжить другой рукой, после подмены, паузы потока или истечения времени', () => {
+  for (const why of ['side', 'shape', 'duplicate', 'time', 'gap']) {
+    const tracker = new Tracker()
+    const input = hand()
+    input.points.forEach((p) => (p.x += 485 / 1280))
+    const { id } = detect(tracker, input).hand
+    let t = 40
+    for (; t < (why === 'time' ? 2700 : 900); t += 40) tracker.update([], 1280, 720, t)
+    const current = hand()
+    if (why === 'side') current.side = 'Left'
+    if (why === 'shape') current.points[9].y -= 0.22
+    if (why === 'duplicate') tracker.update([current, current], 1280, 720, t)
+    if (why === 'gap') t += 510
+    assert.notEqual(detect(tracker, current, t + 40).hand.id, id, why)
+  }
+})
+
+test('Выход синтетических точек за край → пустые кадры → новый захват в центре без отката и скачка', async () => {
+  const { host } = await import('./host')
+  const { observation } = await import('../shared/camera')
+  let t = 100000
+  const h = await host(() => t)
+  for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
+  const tracker = new Tracker()
+  function feed(n: number, shift: number, shape = pinch) {
+    for (let i = 0; i < n; i++) {
+      const input = example(shape, 'Right', shift)
+      const data = observation({
+        width: 1280,
+        height: 720,
+        time: (t += 40),
+        hands: [{ side: input.side, joints: input.points.map((p) => [p.x, p.y, 0.98]) }],
+      })
+      const samples = tracker.update(data.detections, 1280, 720, t)
+      h.send({
+        type: 'frame',
+        time: t,
+        hands: samples.map((o) => o.hand),
+        edgeIds: tracker.edgeIds.length ? tracker.edgeIds : undefined,
+      })
+      h.events.timer()
+    }
+  }
+  feed(9, 330)
+  feed(8, 505)
+  const prior = h.card.x
+  assert.ok(prior > 100)
+  feed(32, 590)
+  assert.equal(h.card.x, prior)
+  assert.ok(h.state.edgeRemaining)
+  feed(8, 40)
+  assert.equal(h.state.edgeRemaining, undefined)
+  assert.equal(h.card.x, prior)
+  feed(9, 104)
+  assert.ok(
+    Math.abs(h.card.x - prior - 50) < 2,
+    JSON.stringify([prior, h.card.x, h.state.hint, h.state.preview?.value]),
+  )
+  feed(10, 104, fingers)
+  assert.equal(h.commits, 1)
+})

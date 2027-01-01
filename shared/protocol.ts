@@ -1,4 +1,4 @@
-import { modes, poses, type Command, type State, type PinchRange } from './types'
+import { edgeGraceMs, modes, poses, type Command, type State, type PinchRange } from './types'
 export const PORT = 38471
 // Валидатор Desktop не принимает числовой хост в devAllowedDomains.
 export const PLUGIN_WS_URL = 'ws://localhost:' + PORT
@@ -17,7 +17,14 @@ export function validRange(v: unknown): v is PinchRange {
 }
 function frame(b: Obj) {
   return (
-    exact(b, 'type hands time') &&
+    (b.edgeIds === undefined
+      ? exact(b, 'type hands time')
+      : exact(b, 'type hands time edgeIds') &&
+        Array.isArray(b.edgeIds) &&
+        b.edgeIds.length > 0 &&
+        b.edgeIds.length <= 2 &&
+        b.edgeIds.every(id) &&
+        new Set(b.edgeIds).size === b.edgeIds.length) &&
     id(b.time) &&
     Array.isArray(b.hands) &&
     b.hands.length <= 2 &&
@@ -32,6 +39,8 @@ function frame(b: Obj) {
         between(h.angle, -180, 180) &&
         poses.includes(h.pose),
     ) &&
+    (!b.edgeIds ||
+      (b.hands.length + b.edgeIds.length <= 2 && b.hands.every((h: any) => !b.edgeIds.includes(h.id)))) &&
     (b.hands.length < 2 || b.hands[0].id !== b.hands[1].id)
   )
 }
@@ -94,6 +103,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         options(b) &&
         ['active', 'ready', 'tracking'].every((k) => typeof b[k] === 'boolean') &&
         typeof b.hint === 'string' &&
+        (b.edgeRemaining === undefined || between(b.edgeRemaining, 0, edgeGraceMs)) &&
         (b.dial === undefined || between(b.dial, -14, 14)) &&
         between(b.progress, 0, 1) &&
         (b.moveAction === undefined ||
@@ -107,7 +117,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         typeof b.target.type === 'string' &&
         (!b.preview ||
           (geometry(b.preview) &&
-            (b.preview.contentScale === undefined || between(b.preview.contentScale,0.01,100)) &&
+            (b.preview.contentScale === undefined || between(b.preview.contentScale, 0.01, 100)) &&
             (b.preview.limit === undefined || ['min', 'max'].includes(b.preview.limit)) &&
             typeof b.preview.value === 'string' &&
             typeof b.preview.changed === 'boolean')) &&

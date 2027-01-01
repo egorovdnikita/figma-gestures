@@ -144,7 +144,7 @@ export function illustration(canvas: HTMLCanvasElement) {
     const s = Math.min(h / (hero ? 173 : 130), w / (double ? 249 : 132))
     const paint = (shape: number[][], x: number, sign: number, angle = 0, color = blue) => {
       ctx.save()
-      const dy = name === 'two' ? s * (p - 0.5) * (hero ? 46 : 20) : 0
+      const dy = name === 'two' ? s * (7 + (p - 0.5) * (hero ? 46 : 20)) : 0
       ctx.translate(x, h / 2 + (hero ? 3 : 0) + dy)
       ctx.scale(s * sign, s)
       ctx.rotate(angle)

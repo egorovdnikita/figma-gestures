@@ -51,7 +51,22 @@ async function setup() {
       h.events.timer()
     }
   }
-  return { h, hold }
+  function edge(n: number, edgeIds: number[], ...hands: Hand[]) {
+    for (let i = 0; i < n; i++) {
+      time += 40
+      h.send({ type: 'frame', time, hands, edgeIds })
+      h.events.timer()
+    }
+  }
+  return {
+    h,
+    hold,
+    edge,
+    advance(ms: number) {
+      time += ms
+      h.events.timer()
+    },
+  }
 }
 test('Старт только непрерывной ладонью. Смена руки и пропуск обнуляют отсчёт', () => {
   const g = new Hold()
@@ -635,3 +650,114 @@ for (const sign of [-1, 1])
     assert.deepEqual([c.x, c.y], [-sign * 20, -sign * 12.5])
     assert.deepEqual([c.layoutSizingHorizontal, c.layoutSizingVertical], ['HUG', 'HUG'])
   })
+
+for (const mode of ['gap', 'padding', 'radius', 'move', 'size', 'rotate', 'copy'] as const) {
+  test('Край кадра · ' + mode + ' — сохраняем черновик, возвращаем кисть в центр без скачка', async () => {
+    const { h, hold, edge } = await setup()
+    Object.assign(h.card, {
+      clone() {
+        const c = { ...h.card, id: 'clone' }
+        h.page.children = [h.card, c]
+        return c
+      },
+    })
+    const x = mode === 'gap' ? 0.2 : mode === 'radius' ? 0.8 : 0.5
+    const pose = (i: number) => {
+      if (mode === 'move') return [hand('pinch', [0.6, 0.8, 0.4][i])]
+      if (mode === 'size') return [hand('pinch', [0.3, 0.2, 0.38][i]), hand('pinch', 0.7, 2)]
+      if (mode === 'rotate') return [hand('pinch', 0.7, 1, 0.4, [0, 30, 10][i]), hand('open', 0.2, 2)]
+      if (mode === 'copy') return [thumb]
+      return [twoAt(i === 2 ? 0.5 : x, [0.5, 0.41, 0.67][i])]
+    }
+    hold(16, ...pose(0))
+    hold(8, ...pose(1))
+    const before = h.state.preview?.value
+    assert.ok(h.state.preview?.changed, mode)
+    const xBefore = h.card.x
+    edge(35, [1], ...pose(1).slice(1))
+    assert.equal(h.state.tracking, false)
+    assert.equal(h.card.x, xBefore)
+    assert.equal(h.state.preview?.value, before)
+    assert.ok(h.state.edgeRemaining! > 0)
+    assert.equal(h.commits, 0)
+    hold(4, open, ...pose(2).slice(1))
+    assert.equal(h.commits, 0)
+    hold(8, ...pose(2))
+    assert.equal(h.state.mode, mode)
+    assert.equal(h.state.edgeRemaining, undefined)
+    assert.equal(h.state.preview?.value, before)
+    assert.equal(h.card.x, xBefore)
+    hold(
+      6,
+      open,
+      ...pose(2)
+        .slice(1)
+        .map((h) => ({ ...h, pose: 'open' as const })),
+    )
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 1, h.state.notice)
+  })
+}
+
+test('Край кадра · повторное движение от новой точки после двух выходов', async () => {
+  const { h, hold, edge } = await setup()
+  hold(9, twoAt(0.2, 0.5))
+  hold(8, twoAt(0.2, 0.59))
+  for (const y of [0.3, 0.5]) {
+    edge(25, [1])
+    hold(8, twoAt(0.65, y))
+    hold(8, twoAt(0.65, y - 0.09))
+  }
+  assert.equal(h.state.preview?.value, '12 → 16 px')
+  hold(6, open)
+  await new Promise(setImmediate)
+  assert.equal(h.card.itemSpacing, 16)
+  assert.equal(h.commits, 1)
+})
+
+test('Край кадра · чужая кисть, обрыв, скрытие и просрочка не записывают перенос', async () => {
+  for (const why of ['other', 'disconnect', 'hidden', 'clock', 'timeout', 'selection', 'zoom']) {
+    const { h, hold, edge, advance } = await setup()
+    hold(8, pinch)
+    hold(6, hand('pinch', 0.65))
+    assert.equal(h.card.x, 150)
+    edge(20, [1])
+    if (why === 'other') {
+      hold(25, hand('pinch', 0.55, 2))
+      hold(26, hand('open', 0.55, 2))
+    } else if (why === 'clock') advance(510)
+    else if (why === 'timeout') edge(48, [1])
+    else if (why === 'selection') h.events.selectionchange()
+    else if (why === 'zoom') {
+      h.figma.viewport.zoom = 2
+      edge(1, [1])
+    } else h.send({ type: why as 'disconnect' | 'hidden' })
+    assert.equal(h.card.x, 0, why)
+    assert.equal(h.state.preview, undefined, why)
+    assert.equal(h.commits, 0, why)
+  }
+})
+
+test('Уход второй ладони за край не превращает масштаб в панорамирование', async () => {
+  const { h, hold, edge } = await setup()
+  hold(12, hand('open', 0.3), hand('open', 0.7, 2))
+  const v = JSON.stringify(h.figma.viewport)
+  edge(12, [2], open)
+  edge(18, [2], hand('open', 0.78))
+  edge(10, [2], hand('open', 0.59))
+  assert.equal(JSON.stringify(h.figma.viewport), v)
+  hold(10, hand('open', 0.35), hand('open', 0.65, 2))
+  assert.equal(h.figma.viewport.zoom, 1)
+})
+
+test('После выхода указателя за край старое попадание не выбирает и не двигает слой', async () => {
+  const { h, hold, edge } = await setup()
+  hold(10, hand('point', 0.08))
+  assert.equal(h.state.map?.candidate, 'Card')
+  edge(18, [1])
+  hold(8, pinch)
+  hold(6, hand('pinch', 0.7))
+  assert.equal(h.state.preview, undefined)
+  assert.equal(h.card.x, 0)
+  assert.equal(h.commits, 0)
+})

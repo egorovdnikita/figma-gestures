@@ -182,3 +182,16 @@ test('Памятка покрывает девять режимов, подск�
   s.active = false
   assert.equal(cueFor(s, 1, false, false, true)[1], 'Управление приостановлено')
 })
+
+test('Пропавшая у края рука не может одновременно быть в кадре, ID должны быть уникальными', () => {
+  const body = {
+    type: 'frame',
+    hands: [{ id: 1, pose: 'open', x: 0.4, y: 0.3, angle: 0, spread: 0.5 }],
+    time: 1000,
+  }
+  const valid = { ...body, edgeIds: [2] }
+  const read = (value: unknown) => receiver('main')(JSON.stringify({ v: 1, seq: 1, body: value }))
+  assert.deepEqual(read(valid), valid)
+  for (const ids of [[1], [0], [2, 3], [], ['2'], '2']) assert.equal(read({ ...body, edgeIds: ids }), null)
+  assert.equal(read({ ...body, hands: [], edgeIds: [2, 2] }), null)
+})

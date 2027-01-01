@@ -1,5 +1,5 @@
 import { receiver, encode, validRange } from '../../shared/protocol'
-import type { State, Command, Frame, Mode, Hand } from '../../shared/types'
+import { edgeGraceMs, type State, type Command, type Frame, type Mode, type Hand } from '../../shared/types'
 import { defaultSteps, Hold, toolFor } from '../../shared/handsFree'
 import { Gesture, prompts } from '../../shared/gesture'
 import {
@@ -81,10 +81,14 @@ let pointedAt = 0
 const pointerSamples: Hand[] = []
 let pairedAt = 0
 
+let edgeUntil = 0
+let zoomPair: number[] = []
 let moving: ReturnType<typeof liveMove> | undefined
 let fineUntil = 0,
   fine = false
 function clear(wait = false) {
+  edgeUntil = 0
+  zoomPair = []
   pointerSamples.length = 0
   actionHold.reset()
   autoHint = ''
@@ -131,6 +135,7 @@ function render() {
   if (state.mode === 'select') canvas.sync()
   state.map = state.mode === 'select' ? canvas.map : undefined
   state.hint = autoHint || (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
+  state.edgeRemaining = edgeUntil ? Math.min(edgeGraceMs, Math.max(0, edgeUntil - Date.now())) : undefined
   state.dial = state.tracking && !autoHint && gesture.phase === 'drag' ? gesture.dial : undefined
   state.progress = autoHint ? actionHold.progress : isCanvas() ? canvas.progress : gesture.progress
   figma.ui.postMessage(encode(++seq, state))
@@ -184,7 +189,11 @@ function lose(resetGesture = true) {
   state.tx = undefined
 }
 function expire() {
-  if (last && Date.now() - last > 500) {
+  const now = Date.now()
+  // Только непрерывные свежие кадры с камеры разрешают держать правку
+  // у границы. Таймеры пропавшего потока и подтверждения не меняются.
+  if (edgeUntil && now < edgeUntil && state.frameTime && now - state.frameTime <= 200) return false
+  if (last && (now - last > 500 || (edgeUntil && now >= edgeUntil))) {
     const hadDraft = !!snap
     lose()
     clear()
@@ -339,13 +348,39 @@ function route(m: Frame): Frame | undefined {
   }
   return m
 }
-function frame(m: Frame) {
+function frame(m: Frame & { edgeIds?: number[] }) {
   const age = Date.now() - m.time
   if (!state.active || busy || age > 250 || age < -50 || m.time < started || m.time <= (state.frameTime || 0))
     return
-  if (state.frameTime && m.time - state.frameTime > 200) lose()
+  if (state.frameTime && m.time - state.frameTime > 200) {
+    edgeUntil = 0
+    lose()
+  }
   expire()
   state.frameTime = m.time
+  if (snap && zoom !== figma.viewport.zoom) {
+    interrupt('Масштаб изменился. Повтори жест')
+    return
+  }
+  const edgeIds = m.edgeIds
+  if (edgeIds?.length) {
+    if (snap && gesture.phase === 'drag' && gesture.start.some((h) => edgeIds.includes(h.id))) {
+      if (!edgeUntil) edgeUntil = m.time + edgeGraceMs
+      lose()
+      return
+    }
+    // Пока вторая ладонь за краем, не превращаем масштаб в панорамирование.
+    if (
+      state.mode === 'browse' &&
+      zoomPair.some((id) => edgeIds.includes(id)) &&
+      m.hands.every((h) => h.pose === 'open' && zoomPair.includes(h.id))
+    ) {
+      last = m.time
+      lose()
+      return
+    }
+    if (state.handsFree && state.mode === 'select' && pointedAt && !m.hands.length) lastCommand = 'pick'
+  }
   if (!m.hands.length) {
     // Один пропуск распознавания не должен разрешить старый щипок.
     if (lastCommand === 'wake' && emptyAfterFocus.check('empty', m.time, 200)) lastCommand = ''
@@ -353,10 +388,6 @@ function frame(m: Frame) {
     return
   }
   emptyAfterFocus.reset()
-  if (snap && zoom !== figma.viewport.zoom) {
-    interrupt('Масштаб изменился. Повтори жест')
-    return
-  }
   state.tracking = true
   if (state.handsFree) {
     const input = route(m)
@@ -365,6 +396,8 @@ function frame(m: Frame) {
   }
   if (isCanvas()) {
     if (state.mode === 'browse') {
+      zoomPair =
+        m.hands.length === 2 && m.hands.every((h) => h.pose === 'open') ? m.hands.map((h) => h.id) : []
       canvas.browse(m, figma.viewport)
       state.target.value = Math.round(figma.viewport.zoom * 100) + '%'
     } else canvas.select(m)
@@ -382,6 +415,14 @@ function frame(m: Frame) {
     snap?.target.box.width,
     !!state.handsFree,
   )
+  if (edgeUntil) {
+    if (kind === 'preview') edgeUntil = 0
+    else {
+      state.tracking = false
+      state.tx = undefined
+      return
+    }
+  }
   if (kind === 'regrip') state.tx = undefined
   if (kind === 'uncertain') return
   if (kind === 'lost') {

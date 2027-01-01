@@ -698,3 +698,25 @@ body:not(.ready) #guide canvas {
   line-height: 16px;
   inset-block: 3px;
 }
+
+/* Полоса отмечает реальную границу изображения, включая камеры 4:3. */
+#camera[data-edge]::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: 0 var(--inset);
+  z-index: 2;
+  border: 0 solid #ffc46b;
+}
+#camera[data-edge='left']::after {
+  border-left-width: 3px;
+}
+#camera[data-edge='right']::after {
+  border-right-width: 3px;
+}
+#camera[data-edge='top']::after {
+  border-top-width: 3px;
+}
+#camera[data-edge='bottom']::after {
+  border-bottom-width: 3px;
+}

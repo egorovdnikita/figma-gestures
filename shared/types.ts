@@ -48,6 +48,7 @@ export type Hand = {
   spread: number
   angle: number
 }
+export const edgeGraceMs = 2500
 export type Frame = { hands: Hand[]; time: number }
 export type PinchRange = [number, number]
 export type Command =
@@ -73,7 +74,7 @@ export type Command =
   | { type: 'moveSelection'; token: number; step: number }
   | { type: 'compact'; compact: boolean }
   | { type: 'mode'; mode: Mode; axis: Axis; step: number }
-  | ({ type: 'frame' } & Frame)
+  | ({ type: 'frame'; edgeIds?: number[] } & Frame)
 export interface State {
   type: 'state'
   frameTime?: number
@@ -91,6 +92,7 @@ export interface State {
   preview?: Preview
   tx?: number
   hint: string
+  edgeRemaining?: number
   dial?: number
   progress: number
   notice?: string

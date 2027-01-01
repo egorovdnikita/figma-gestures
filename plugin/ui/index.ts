@@ -1,6 +1,6 @@
 import { PairStats, secondPinchHint } from '../../controller/pair'
 import { Hold, defaultSteps } from '../../shared/handsFree'
-import { Tracker, prompts } from '../../controller/tracking'
+import { Tracker, prompts, nearestEdge } from '../../controller/tracking'
 import { handView, zoneInset } from '../../controller/visual'
 import { calibrationPoses, createGuide, cueFor, guide, examples } from './guide'
 import type { Sample } from '../../shared/camera'
@@ -118,6 +118,7 @@ function clearView() {
   handCount = 0
   gripCount = ''
   gripHint = ''
+  delete get('camera').dataset.edge
   get('dial').hidden = true
   view.clear()
   get('noHand').hidden = get('hands').hidden
@@ -148,7 +149,7 @@ function camera() {
   const zones = ready && autoStart && !compact && !state?.radiusOnly && state?.target.type === 'FRAME'
   get('zones').hidden = get('boundaries').hidden = !zones
   if (zones) {
-    const mode = state?.active && state.tracking ? state.mode : ''
+    const mode = state?.active && (state.tracking || state.edgeRemaining !== undefined) ? state.mode : ''
     for (const [index, key] of ['gap', 'padding', 'radius'].entries()) {
       get('zones').children[index].classList.toggle('current', mode === key)
     }
@@ -232,6 +233,12 @@ function sample(s: Sample) {
     const inset = zoneInset(s.width, s.height) + '%'
     if (get('stageView').style.getPropertyValue('--inset') !== inset)
       get('stageView').style.setProperty('--inset', inset)
+    const edge =
+      state?.active && !tracker.overlap
+        ? observations.map((o) => nearestEdge(o.points, s.width, s.height, 0.075)).find(Boolean)
+        : undefined
+    if (edge) get('camera').dataset.edge = edge
+    else delete get('camera').dataset.edge
     text('cameraInfo', gripCount)
     view.draw(
       observations.map((o) => o.points),
@@ -281,7 +288,20 @@ function sample(s: Sample) {
     send({ type: 'handsFree' })
     return
   }
-  send({ type: 'frame', time: s.time, hands: state.active ? hands : [] })
+  // Полусогнутые пальцы на самой границе Vision иногда принимает за
+  // указание. Такое наблюдение не должно завершать активную правку.
+  const edgeIds = [...tracker.edgeIds]
+  if (state.preview && !tracker.overlap) {
+    for (const { hand, points } of observations)
+      if ((hand.pose === 'point' || hand.pose === 'other') && nearestEdge(points, s.width, s.height, 0.025))
+        edgeIds.push(hand.id)
+  }
+  send({
+    type: 'frame',
+    time: s.time,
+    hands: state.active ? hands.filter((h) => !edgeIds.includes(h.id)) : [],
+    edgeIds: state.active && edgeIds.length ? edgeIds : undefined,
+  })
 }
 
 function controls({
@@ -403,10 +423,26 @@ function readout(s: State) {
   const layoutHint = move?.parent && describeMove ? 'Положение слоя задаёт Auto Layout.' : ''
   const startHint = move && describeMove && !active ? '«Переместить» сразу включит управление.' : ''
   const guidance = [selectionHint, layoutHint, startHint].filter(Boolean).join(' ')
+  const resume = s.edgeRemaining !== undefined && !tracking && !!preview
+  const required =
+    mode === 'size'
+      ? 'два щипка'
+      : mode === 'copy'
+        ? 'большой палец вверх'
+        : mode === 'rotate' && s.handsFree
+          ? 'ладонь и щипок'
+          : mode === 'move' || mode === 'rotate'
+            ? 'щипок'
+            : 'два пальца'
   const hint =
     (waitingForFocus ? 'Вернись в панель. Обзор включится сам' : '') ||
     (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
     (tracker.overlap ? 'Кисти перекрылись. Разведи руки' : '') ||
+    (resume
+      ? s.progress
+        ? 'Удержи жест, чтобы продолжить'
+        : 'Покажи снова ' + required + ' ближе к центру'
+      : '') ||
     (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
     (s.handsFree && active && tracking && target.reason) ||
     notice ||
@@ -435,13 +471,28 @@ function readout(s: State) {
     s.hint
   const [example, title] = cueFor(s, handCount, tracker.overlap, !!offHold.progress, autoStart)
   const detail = hint === get('target').textContent ? '' : hint
-  text('cue', title)
-  text('hint', compact ? detail || title : detail === title ? '' : detail)
+  const countdown = resume ? (Math.ceil(s.edgeRemaining! / 100) / 10).toFixed(1).replace('.', ',') + ' с' : ''
+  text('cue', resume ? 'Пауза у края · ' + countdown : title)
+  text(
+    'hint',
+    compact && resume
+      ? countdown + ' · ' + detail
+      : compact
+        ? detail || title
+        : detail === title
+          ? ''
+          : detail,
+  )
   text(
     'guideNote',
     s.radiusOnly ? 'Радиус в любой зоне · ↑ больше  ↓ меньше' : 'Два пальца · ↑ больше  ↓ меньше',
   )
-  showGuide(compact ? 'none' : 'coach', example, active && tracking ? mode : undefined, s.radiusOnly)
+  showGuide(
+    compact ? 'none' : 'coach',
+    example,
+    active && (tracking || resume) ? mode : undefined,
+    s.radiusOnly,
+  )
   get('parent').hidden = autoStart || !selecting || !map?.parent
   get('progress').hidden = !progress
   get('progress').setAttribute('aria-valuenow', String(Math.round(progress * 100)))

@@ -1,5 +1,5 @@
+import { edgeGraceMs, type Hand, type PinchRange } from '../shared/types'
 import { conflict } from './overlap'
-import type { Hand, PinchRange } from '../shared/types'
 
 export type Point = { x: number; y: number }
 export type Detection = { side: string; score: number; points: Point[] }
@@ -14,10 +14,46 @@ type Track = {
   points: Point[]
   at: number
   pose: Hand['pose']
+  edge?: Edge
   missed: boolean
   lastPinch?: number
 }
 const trackLifetime = 280
+
+// Вход — точки в зеркальной системе панели. Запас у края учитывает
+// размер кадра, поэтому одинаково работает для камер 4:3 и 16:9.
+export type Edge = 'left' | 'right' | 'top' | 'bottom'
+export function nearestEdge(points: Point[], width: number, height: number, margin = 0.11): Edge | undefined {
+  let min = margin * Math.min(width, height)
+  let edge: Edge | undefined
+  for (const p of points) {
+    const distances = [p.x * width, (1 - p.x) * width, p.y * height, (1 - p.y) * height]
+    for (let i = 0; i < 4; i++)
+      if (distances[i] < min) {
+        min = distances[i]
+        edge = (['left', 'right', 'top', 'bottom'] as const)[i]
+      }
+  }
+  return edge
+}
+
+// После выхода за границу кисть можно вернуть ближе к центру.
+// Сверяем направление возврата, масштаб и форму ладони относительно запястья.
+function edgeReturn(track: Track, raw: Point[], width: number, height: number) {
+  const old = track.points
+  const dx = (1 - raw[0].x - old[0].x) * width,
+    dy = (raw[0].y - old[0].y) * height
+  const span = (p: Point[]) => Math.hypot((p[5].x - p[17].x) * width, (p[5].y - p[17].y) * height)
+  const palm = span(old)
+  const ratio = span(raw) / palm
+  if (ratio < 0.65 || ratio > 1.55) return false
+  const inward = track.edge === 'left' ? dx : track.edge === 'right' ? -dx : track.edge === 'top' ? dy : -dy
+  if (inward < -palm || Math.abs(dx) > width * 0.48 || Math.abs(dy) > height * 0.48) return false
+  return [5, 9, 13, 17].every(
+    (i) =>
+      Math.hypot((1 - raw[i].x - old[i].x) * width - dx, (raw[i].y - old[i].y) * height - dy) < palm * 0.65,
+  )
+}
 
 // После разрыва проверяем запястье и костяшки по границам прежней ладони.
 // Совпадения подписи Left/Right недостаточно, особенно при двух руках.
@@ -107,12 +143,17 @@ export class Calibration {
 /** Координаты модели — незеркальные. Отражаем один раз на входе. */
 export class Tracker {
   overlap = false
+  edgeIds: number[] = []
+  private previousTime = -Infinity
   private tracks = new Map<string, Track>()
   private contact?: { id: number; peer: number; since: number; last: number; frames: number }
   private next = 1
   readonly calibration = new Calibration()
 
   update(detections: Detection[], width: number, height: number, at: number): Observed[] {
+    const continuous = at > this.previousTime && at - this.previousTime <= 200
+    this.previousTime = at
+    this.edgeIds = []
     this.overlap = conflict(detections, width, height, at, this.tracks)
     if (this.overlap && detections[0]?.side !== detections[1]?.side) detections = []
     const observed: Observed[] = []
@@ -131,13 +172,15 @@ export class Tracker {
       const prior = this.tracks.get(side)
       const dt = prior ? at - prior.at : Infinity
       const returning = prior?.missed || dt > 180
+      const edge = continuous && !this.overlap && prior?.missed && prior.edge && dt <= edgeGraceMs
       const same =
         prior &&
-        dt <= trackLifetime &&
         dt > 0 &&
-        (returning
-          ? nearbyPalm(prior.points, raw, width, height)
-          : Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18)
+        ((edge && edgeReturn(prior, raw, width, height)) ||
+          (dt <= trackLifetime &&
+            (returning
+              ? nearbyPalm(prior.points, raw, width, height)
+              : Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18)))
       // Первый кадр после пропуска берём целиком, старую позу не дорисовываем.
       const amount = same && !returning ? 1 - Math.exp(-dt / 40) : 1
       const points = raw.map(({ x, y }, i) => ({
@@ -211,6 +254,14 @@ export class Tracker {
         at,
         points,
         pose,
+        edge: this.overlap
+          ? undefined
+          : (nearestEdge(points, width, height) ??
+            nearestEdge(
+              raw.map((p) => ({ x: 1 - p.x, y: p.y })),
+              width,
+              height,
+            )),
         missed: false,
         lastPinch: pose === 'pinch' ? at : jitter ? lastPinch : undefined,
       })
@@ -244,9 +295,11 @@ export class Tracker {
     // Сохраняем только данные для сопоставления. Невидимую кисть в
     // observed не добавляем, срок отсчитываем от последней реальной точки.
     for (const [side, track] of this.tracks) {
-      if (active.has(side) || at <= track.at || at - track.at > trackLifetime) continue
+      const edge = continuous && !this.overlap ? track.edge : undefined
+      if (active.has(side) || at <= track.at || at - track.at > (edge ? edgeGraceMs : trackLifetime)) continue
       if (detections.filter((d) => d.side === side).length > 1) continue
-      active.set(side, { ...track, missed: true })
+      if (edge) this.edgeIds.push(track.id)
+      active.set(side, { ...track, edge, missed: true })
     }
     this.tracks = active
     observed.sort((a, b) => a.hand.id - b.hand.id)
