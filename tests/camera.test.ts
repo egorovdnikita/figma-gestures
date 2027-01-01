@@ -846,3 +846,32 @@ test('Единичный пропуск у края · видимый щипок
   assert.ok(h.card.y > y)
   assert.equal(h.commits, 0)
 })
+
+test('Размер · кисть постепенно уходит за боковой край и возвращается без скачка', async () => {
+  for (const sign of [-1, 1]) {
+    const { tracker, h, feed } = await edgeScene()
+    const fixed = example(pinch, sign === 1 ? 'Left' : 'Right', -sign * 210)
+    const moving = (x: number) => example(pinch, sign === 1 ? 'Right' : 'Left', sign * x)
+    feed(12, moving(220), 0, [], fixed)
+    assert.equal(h.state.mode, 'size')
+    for (let x = 230; x <= 690; x += 10) {
+      feed(1, moving(x), 0, [], fixed)
+      assert.equal(tracker.overlap, false, 'выход кисти на ' + x)
+    }
+    const before = h.state.preview?.value
+    assert.ok(before)
+    feed(25, fixed, 0)
+    assert.ok(h.state.edgeRemaining)
+    assert.equal(h.state.preview?.value, before)
+    assert.equal(h.state.mode, 'size')
+    feed(10, moving(280), 0, [], fixed)
+    assert.equal(h.state.edgeRemaining, undefined)
+    assert.equal(h.state.preview?.value, before)
+    feed(10, moving(240), 0, [], fixed)
+    assert.ok(h.state.preview?.changed)
+    assert.notEqual(h.state.preview.value, before)
+    assert.equal(h.state.mode, 'size')
+    assert.equal(h.figma.viewport.zoom, 1)
+    assert.equal(h.commits, 0)
+  }
+})

@@ -185,13 +185,16 @@ export class Tracker {
     this.overlap = conflict(detections, width, height, at, this.tracks)
     if (fragments.length && input.length === 2) {
       const [a, b] = input.map((d) => d.points)
-      if (
-        duplicate ||
-        !a[9] ||
-        !b[9] ||
-        Math.hypot((a[9].x - b[9].x) * width, (a[9].y - b[9].y) * height) < 0.2 * height
-      )
-        this.overlap = true
+      const close = (p: Point, q: Point) =>
+        Math.hypot((p.x - q.x) * width, (p.y - q.y) * height) < 0.2 * height
+      // Если центральная костяшка уже за краем, не объявляем перекрытие
+      // только из-за пропуска. Сравниваем оставшиеся видимые участки.
+      const near =
+        a[9] && b[9]
+          ? close(a[9], b[9])
+          : input.some((d) => !d.points[9] && !this.tracks.get(d.side)?.edge) ||
+            a.some((p) => p && b.some((q) => q && close(p, q)))
+      if (duplicate || near) this.overlap = true
     }
     if (this.overlap && (fragments.length || detections[0]?.side !== detections[1]?.side)) detections = []
     const observed: Observed[] = []
