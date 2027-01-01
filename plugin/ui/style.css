@@ -950,3 +950,328 @@ body:not(.ready) #guide canvas {
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px #80808055;
 }
+
+/* Плавающие панели UI3. Окно Figma остаётся единственной интерактивной поверхностью. */
+body.compact {
+  display: flex;
+  flex-direction: column;
+  font:
+    500 11px/16px Inter,
+    -apple-system,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+body.compact > header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+body.compact > footer,
+body.compact main > :not(#palette),
+body[data-surface='tool'] main {
+  display: none;
+}
+body.compact main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow: hidden;
+}
+body.compact #palette {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  width: 100%;
+}
+body.compact #commandBoard {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+body.compact #commandBar:not(.typing) {
+  display: none;
+}
+body.compact #commandBar.typing {
+  height: 40px;
+  flex: none;
+  gap: 8px;
+  padding: 0 0 0 12px;
+  background: var(--secondary);
+  border-radius: 6px;
+}
+body.compact #keyPreview {
+  height: 40px;
+  flex: 0 0 48px;
+  border-radius: 6px;
+  font-size: 16px;
+  line-height: 20px;
+}
+body.compact #commandValue {
+  font-size: 11px;
+  margin-right: 8px;
+}
+body.compact #choices {
+  gap: 8px;
+  grid-template-columns: 1fr 1.06fr 1fr;
+  grid-template-rows: 1.1fr 1.1fr 1fr;
+}
+body.compact #choices.keyboard {
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(6, 1fr);
+}
+body.compact #choices > div {
+  position: relative;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  gap: 8px;
+}
+body.compact #choices.keyboard > div:not(.keyTool) {
+  font-size: 14px;
+}
+body.compact #choices .keyTool:not(.chosen) {
+  background: var(--secondary);
+  color: var(--text);
+}
+body.compact #choices .keyTool:last-child {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+body.compact #choices b {
+  color: var(--text);
+}
+body.compact #choices .sectionLink:not(.chosen) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+body.compact #choices.armed > div.chosen {
+  background: var(--accent);
+  color: white;
+}
+body.compact #choices.armed > div.chosen b {
+  color: white;
+}
+body.compact #choices:not(.keyboard).armed > div.chosen:after {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 100%;
+  border: 2px solid white;
+  background: radial-gradient(circle, white 1.5px, transparent 2px);
+}
+#toolBar,
+#modalHead,
+#modalFoot {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 0 12px;
+}
+#toolBar {
+  height: 56px;
+}
+#toolIcon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: var(--accent);
+  color: white;
+  border-radius: 6px;
+  flex: none;
+}
+#toolBar strong,
+#modalHead strong,
+#modalFoot strong {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 550;
+}
+#toolInfo,
+#modalHead strong {
+  flex: 1;
+}
+#toolInfo > *,
+#modalFoot div > * {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#toolHint,
+#modalFoot span {
+  color: var(--muted);
+}
+#toolBar button,
+#modalHead button {
+  height: 24px;
+  width: 24px;
+  min-width: 24px;
+  padding: 3px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  display: grid;
+  place-items: center;
+}
+#toolBar button:hover,
+#modalHead button:hover {
+  background: var(--hover);
+}
+#toolBar button svg,
+#modalHead button svg,
+#toolBar div svg,
+#modalHead i svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#toolInfo {
+  border-right: 1px solid var(--border);
+  padding-right: 8px;
+}
+#modalHead {
+  height: 41px;
+  border-bottom: 1px solid var(--border);
+}
+#modalHead i {
+  display: flex;
+}
+#modalFoot {
+  border-top: 1px solid var(--border);
+  height: 61px;
+  padding: 0 16px;
+}
+#modalFoot i {
+  width: 36px;
+  height: 36px;
+  background: currentColor;
+  mask: var(--hand) center / contain no-repeat;
+  flex: none;
+}
+#modalFoot div:first-of-type {
+  flex: 1;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+}
+#modalFoot div:last-of-type {
+  width: 110px;
+}
+#modalFoot span {
+  font-size: 11px;
+}
+#modalFoot #nextNote {
+  text-overflow: ellipsis;
+}
+body[data-surface='standard'] #automatic {
+  border-top-color: var(--border);
+}
+body[data-surface='standard'] #guide > div {
+  border-radius: 6px;
+}
+body[data-surface='standard'] #guide {
+  gap: 6px;
+}
+body[data-surface='standard'] #guide > div.current {
+  background: var(--accent);
+  color: white;
+  box-shadow: none;
+}
+body[data-surface='standard'] #guide > div.current :is(canvas, span) {
+  color: white;
+}
+body[data-surface='standard'] #pairTitle {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+body[data-surface='standard'] #guideNote {
+  font-size: 11px;
+}
+body[data-surface='standard'] #stageView {
+  border-radius: 8px;
+}
+body[data-surface='standard'] #camera {
+  background-color: #1f1f1f;
+}
+body[data-surface='standard'] #pair p {
+  font-size: 12px;
+  line-height: 18px;
+}
+body[data-surface='standard'] #connect {
+  font-size: 12px;
+}
+body.compact #pairStats {
+  display: block;
+}
+body.compact #commandBoard #confirmation {
+  height: 100%;
+  max-height: 110px;
+}
+body.compact #confirmValue {
+  max-height: 56px;
+  line-height: 18px;
+}
+body.compact .icon {
+  flex: none;
+}
+body.intro :is(#stageView, #automatic) {
+  display: none !important;
+}
+body.intro header {
+  padding: 8px 12px 0;
+  min-height: 28px;
+}
+body.intro main {
+  padding: 4px 12px 8px;
+}
+body.intro footer {
+  padding: 10px 12px;
+}
+body.intro #pair {
+  gap: 6px;
+}
+body.intro #pairTitle {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: -0.1px;
+}
+body.intro #pair p {
+  font-size: 12px;
+  line-height: 17px;
+}
+body.intro #privacy {
+  font-size: 11px;
+  color: var(--figma-color-text-secondary);
+}
+#quickStart > div {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  font-size: 12px;
+  min-height: 29px;
+}
+#quickStart i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  mask: var(--hand) center/contain no-repeat;
+}
+#quickStart span {
+  margin-left: 6px;
+}

@@ -17,9 +17,8 @@ import { aimViewport } from './aim'
 import { PaletteGesture, type Choice } from './palette'
 import { perform } from './commands'
 
-const panelSize = { width: 448, height: 704 }
-const compactSize = { width: 384, height: 208 }
-figma.showUI(__html__, { ...panelSize, themeColors: true })
+import { layout, launchSize } from './surfaces'
+figma.showUI(__html__, { ...launchSize, themeColors: true })
 const read = receiver('main'),
   gesture = new Gesture(),
   canvas = new Canvas()
@@ -55,7 +54,7 @@ let snap: Snapshot | undefined,
   zoom = 0,
   started = 0,
   noticeUntil = 0
-let dockOnStart = false
+
 let session: 'offline' | 'waiting' | 'paired' | 'ready' = 'offline'
 let fatal = false,
   uiLoaded = false
@@ -161,6 +160,7 @@ function render() {
     state.hint = 'Удержи ладонь и указательный палец для меню'
   }
   if (state.map) state.map.viewport = !autoHint && !lastCommand ? aimViewport(state) : undefined
+  layout(state)
   figma.ui.postMessage(encode(++seq, state))
 }
 function stop() {
@@ -702,6 +702,7 @@ async function handle(m: Command) {
     case 'disconnect':
       session = m.type === 'connect' ? 'waiting' : 'offline'
       state.ready = false
+      if (m.type === 'disconnect') layout(state, false)
       stop()
       notice()
       break
@@ -718,24 +719,14 @@ async function handle(m: Command) {
       break
     case 'ready':
       if (session !== 'paired') return
-      dockOnStart = session === 'paired'
+
       session = 'ready'
       stop()
       state.ready = true
       refresh()
       break
     case 'compact':
-      const size = m.compact ? compactSize : panelSize
-      figma.ui.resize(size.width, size.height)
-      if (m.compact && dockOnStart) {
-        dockOnStart = false
-        try {
-          const { bounds, zoom } = figma.viewport
-          figma.ui.reposition(bounds.x + 12 / zoom, bounds.y + 12 / zoom)
-        } catch {
-          /* Старые редакторы сохраняют прежнюю позицию. */
-        }
-      }
+      layout(state, m.compact)
       return
     case 'awaitFocus':
     case 'focus':

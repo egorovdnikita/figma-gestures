@@ -1,3 +1,4 @@
+import { desktopPacket } from './desktop'
 import { aimPacket } from './aim'
 import { authenticate, unbase64, type Control, type Sample } from '../../shared/camera'
 import { PLUGIN_WS_URL, receiver, encode } from '../../shared/protocol'
@@ -44,10 +45,28 @@ export function connection(
   let aimStatus = 'нет указания'
   let aimCount = 0
   let visibleAim = false
+  let editor: number[] | undefined
+  function inEditor() {
+    if (document.hidden) return false
+    if (!editor) return document.hasFocus()
+    const rect = [window.screenX, window.screenY, window.outerWidth, window.outerHeight]
+    return editor.length === 4 && editor.every((v, i) => Math.abs(v - rect[i]) <= 3)
+  }
   function overlay(state?: State) {
     const packet =
-      state && stage === 'ready' && state.map?.pointing && !document.hidden && document.hasFocus()
-        ? aimPacket(state, window, Date.now())
+      state &&
+      stage === 'ready' &&
+      (state.desktop || state.map?.pointing) &&
+      !document.hidden &&
+      (state.handsFree ? inEditor() : document.hasFocus())
+        ? state.desktop
+          ? desktopPacket(
+              state,
+              window,
+              Date.now(),
+              document.documentElement.classList.contains('figma-dark'),
+            )
+          : aimPacket(state, window, Date.now())
         : undefined
     if (!packet && !visibleAim) return
     if (packet) aimCount++
@@ -58,7 +77,9 @@ export function connection(
       fail('lost')
     }
   }
-  window.addEventListener('blur', () => overlay())
+  window.addEventListener('blur', () => {
+    if (!editor || !inEditor()) overlay()
+  })
   window.addEventListener('visibilitychange', () => {
     if (document.hidden) overlay()
   })
@@ -82,6 +103,7 @@ export function connection(
     lastFrame = lastStamp = 0
     old?.close()
     send({ type: 'disconnect' })
+    editor = undefined
     aimCount = 0
     aimStatus = 'нет указания'
     update('offline', error)
@@ -136,7 +158,7 @@ export function connection(
       if (socket !== c) return
       try {
         if (!codec) {
-          if (typeof event.data !== 'string' || !event.data.startsWith('gc3.')) return fail('version')
+          if (typeof event.data !== 'string' || !event.data.startsWith('gc4.')) return fail('version')
           codec = authenticate(key, event.data)
           c.send(codec.proof)
           return
@@ -153,7 +175,7 @@ export function connection(
           if (enable) start()
           return
         }
-        if (typeof m === 'string' && m.startsWith('aim') && stage === 'ready') {
+        if (typeof m === 'string' && m.startsWith('aim') && (stage === 'ready' || stage === 'calibration')) {
           aimStatus = (
             {
               aimShown: 'виден',
@@ -190,6 +212,7 @@ export function connection(
         lastFrame = performance.now()
         // Панель работает только с точками, в том числе при калибровке.
         delete m.jpeg
+        editor = m.editor
         onSample(m)
       } catch {
         return fail(live ? 'invalid' : 'trust')
@@ -234,6 +257,7 @@ export function connection(
     calibrated,
     restart,
     check,
+    inEditor,
     aimInfo: () => 'отправлено ' + aimCount + ' · указатель: ' + aimStatus,
   }
 }

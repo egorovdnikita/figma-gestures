@@ -12,7 +12,11 @@ final class AimView: NSView {
     c.saveGState()
     defer { c.restoreGState() }
     c.scaleBy(x: scale, y: scale)
-    let blue = NSColor(srgbRed: 13/255, green: 153/255, blue: 1, alpha: 1).cgColor
+    if let d = a.desktop {
+      DesktopView(a: a, d: d, c: c).draw()
+      if !d.point { return }
+    }
+    let blue = NSColor(srgbRed: 13 / 255, green: 153 / 255, blue: 1, alpha: 1).cgColor
     let white = NSColor.white.cgColor
     let p = a.point
     if !a.target.isEmpty {
@@ -32,7 +36,9 @@ final class AimView: NSView {
       c.strokePath()
       c.restoreGState()
     }
-    c.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: NSColor.black.withAlphaComponent(0.3).cgColor)
+    c.setShadow(
+      offset: CGSize(width: 0, height: -1), blur: 4,
+      color: NSColor.black.withAlphaComponent(0.3).cgColor)
     let ring = CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)
     c.setStrokeColor(white)
     c.setLineWidth(5)
@@ -44,12 +50,17 @@ final class AimView: NSView {
     c.setFillColor(blue)
     c.fillEllipse(in: ring.insetBy(dx: 6.5, dy: 6.5))
     if a.armed && !a.target.isEmpty {
-      let text = NSAttributedString(string: "Щипок для выбора", attributes: [
-        .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
+      let text = NSAttributedString(
+        string: "Щипок для выбора",
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white,
+        ])
       let w = ceil(text.size().width) + 16
       guard a.viewport.width > w + 8, a.viewport.height > 84 else { return }
       let left = p.x + 16 + w > a.viewport.width - 4 ? p.x - w - 16 : p.x + 16
-      let box = CGRect(x: max(4, left), y: p.y + 42 > a.viewport.height ? p.y - 38 : p.y + 14, width: w, height: 24)
+      let box = CGRect(
+        x: max(4, left), y: p.y + 42 > a.viewport.height ? p.y - 38 : p.y + 14, width: w, height: 24
+      )
       NSColor(white: 0.14, alpha: 0.96).setFill()
       NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
       text.draw(at: CGPoint(x: box.minX + 8, y: box.midY - text.size().height / 2))
@@ -58,13 +69,22 @@ final class AimView: NSView {
 }
 
 final class Overlay {
-  private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+  private let panel = NSPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
     backing: .buffered, defer: false)
   private let view = AimView()
   private var timeout: Timer?
   private var lastUpdate = 0.0
   private var lastLookup = 0.0
   private var frame: CGRect?
+  private var lookupPID: pid_t?
+  func editorBounds() -> [Double] {
+    guard let app = NSWorkspace.shared.frontmostApplication,
+      app.bundleIdentifier == "com.figma.Desktop",
+      let rect = frontFrame(app.processIdentifier)
+    else { return [] }
+    return [rect.minX, rect.minY, rect.width, rect.height]
+  }
   init() {
     panel.contentView = view
     panel.ignoresMouseEvents = true
@@ -75,8 +95,10 @@ final class Overlay {
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
     panel.animationBehavior = .none
     panel.hidesOnDeactivate = false
-    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-      object: nil, queue: .main) { [weak self] _ in self?.hide() }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification,
+      object: nil, queue: .main
+    ) { [weak self] _ in self?.hide() }
   }
 
   private func hide() {
@@ -88,34 +110,71 @@ final class Overlay {
   }
 
   private func frontFrame(_ pid: pid_t) -> CGRect? {
-    if now() - lastLookup < 0.08, let frame = frame { return frame }
+    if pid == lookupPID, now() - lastLookup < 0.08, let frame = frame { return frame }
+    lookupPID = pid
+    frame = nil
     lastLookup = now()
-    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-      kCGNullWindowID) as? [[String: Any]] else { return nil }
-    for info in list where info[kCGWindowOwnerPID as String] as? pid_t == pid
-      && info[kCGWindowLayer as String] as? Int == 0 {
+    guard
+      let list = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements],
+        kCGNullWindowID) as? [[String: Any]]
+    else { return nil }
+    for info in list
+    where info[kCGWindowOwnerPID as String] as? pid_t == pid
+      && info[kCGWindowLayer as String] as? Int == 0
+    {
       if let bounds = info[kCGWindowBounds as String] as? [String: Any],
         let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.width > 100,
-        rect.height > 100 { return rect }
+        rect.height > 100
+      {
+        frame = rect
+        return rect
+      }
     }
     return nil
   }
 
   func update(_ value: Aim?) -> Status? {
-    guard let a = value else { hide(); return nil }
-    guard a.fresh(at: unixMilliseconds()) else { hide(); return .aimLate }
+    guard let a = value else {
+      hide()
+      return nil
+    }
+    guard a.fresh(at: unixMilliseconds()) else {
+      hide()
+      return .aimLate
+    }
     guard let app = NSWorkspace.shared.frontmostApplication,
-      app.bundleIdentifier == "com.figma.Desktop" else { hide(); return .aimInactive }
-    guard let window = frontFrame(app.processIdentifier) else { hide(); return .aimWindow }
+      app.bundleIdentifier == "com.figma.Desktop"
+    else {
+      hide()
+      return .aimInactive
+    }
+    guard let window = frontFrame(app.processIdentifier) else {
+      hide()
+      return .aimWindow
+    }
     frame = window
-    guard let top = NSScreen.screens.first?.frame.maxY else { hide(); return .aimScreen }
+    guard let top = NSScreen.screens.first?.frame.maxY else {
+      hide()
+      return .aimScreen
+    }
     let center = CGPoint(x: window.midX, y: top - window.midY)
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
-    else { hide(); return .aimScreen }
+    else {
+      hide()
+      return .aimScreen
+    }
     guard let rect = a.canvas(in: window, backing: screen.backingScaleFactor)
-    else { hide(); return .aimBounds }
-    let position = CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
-    if panel.frame != position { panel.setFrame(position, display: false) }
+    else {
+      hide()
+      return .aimBounds
+    }
+    let position = CGRect(
+      x: rect.minX.rounded(), y: (top - rect.maxY).rounded(),
+      width: rect.width.rounded(), height: rect.height.rounded())
+    if !panel.isVisible || !Aim.samePosition(panel.frame, position) {
+      panel.setFrame(position, display: false)
+    }
     view.aim = a
     if !panel.isVisible { panel.orderFrontRegardless() }
     lastUpdate = now()

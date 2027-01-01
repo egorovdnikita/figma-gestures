@@ -138,15 +138,15 @@ test('С повреждённым профилем камера доступна
   }
 })
 
-test('Размер панели с постоянной схемой кистей при запуске, сворачивании и возврате', async () => {
+test('Компактный запуск и возврат при выключенной камере', async () => {
   const { host } = await import('./host')
   const h = await host(() => 1000)
   h.send({ type: 'compact', compact: true })
   h.send({ type: 'compact', compact: false })
   assert.deepEqual(h.sizes, [
-    [448, 704],
-    [384, 208],
-    [448, 704],
+    [328, 224],
+    [352, 56],
+    [328, 224],
   ])
   assert.equal(h.commits, 0)
 })

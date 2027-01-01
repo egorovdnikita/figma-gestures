@@ -14,7 +14,7 @@ const bundle = build({
   format: 'iife',
   globalName: 'panel',
 })
-async function setup() {
+async function setup(hasFocus = true) {
   let now = 10000,
     seq = 0
   const main = receiver('main')
@@ -44,14 +44,14 @@ async function setup() {
     }
     derive(label: string) {
       return createHmac('sha256', key)
-        .update('gc3|' + label + '|' + this.hello + '|' + this.nonce)
+        .update('gc4|' + label + '|' + this.hello + '|' + this.nonce)
         .digest()
     }
     send(packet: string | Uint8Array) {
       if (typeof packet === 'string') {
         const [version, nonce, proof] = packet.split('.')
         this.nonce = nonce
-        assert.equal(version, 'gc3')
+        assert.equal(version, 'gc4')
         assert.equal(proof, this.derive('proof').toString('base64'))
       } else {
         const bytes = Buffer.from(packet)
@@ -74,7 +74,7 @@ async function setup() {
       this.onmessage({ data: Uint8Array.from(b).buffer })
     }
     authenticate() {
-      this.onmessage({ data: 'gc3.' + this.hello })
+      this.onmessage({ data: 'gc4.' + this.hello })
       this.emit('online')
     }
     close() {
@@ -111,7 +111,11 @@ async function setup() {
     performance: { now: () => now },
     Date: { now: () => now },
     parent,
-    document: { hidden: false, hasFocus: () => true },
+    document: {
+      hidden: false,
+      hasFocus: () => hasFocus,
+      documentElement: { classList: { contains: () => false } },
+    },
     window,
     WebSocket: Socket,
   }
@@ -298,4 +302,42 @@ test('Состояние выбора проходит в защищённый �
     h.commands.map((s) => s.split(':')[0]),
     ['start', 'aim', 'clearAim', 'aim', 'clearAim'],
   )
+})
+
+test('UI3 · клик по холсту сохраняет панели, другое окно и выход из Figma останавливают показ', async () => {
+  const h = await setup(false)
+  h.socket.authenticate()
+  h.link.start()
+  h.socket.emit('running')
+  const bounds = { x: 0, y: 0, width: 1347, height: 904 }
+  const state: Partial<State> = {
+    ready: true,
+    active: true,
+    handsFree: true,
+    mode: 'browse',
+    frameTime: 10000,
+    desktop: {
+      viewport: { ...bounds, x: 330 },
+      bounds,
+      panel: { x: 497, y: 24, width: 352, height: 96 },
+    },
+  }
+  const frame = (time: number, editor: number[]) => {
+    h.socket.emit({ width: 1280, height: 720, hands: [], time, editor })
+    h.update({ ...state, frameTime: time })
+  }
+  frame(9994, [1680, 31, 1920, 942])
+  assert.equal(h.link.inEditor(), true)
+  h.callbacks.blur()
+  assert.match(h.commands.at(-1)!, /^hud:/)
+  frame(9996, [0, 31, 1920, 942])
+  assert.equal(h.link.inEditor(), false)
+  assert.equal(h.commands.at(-1), 'clearAim')
+  frame(9997, [1680, 31, 1920, 942])
+  assert.match(h.commands.at(-1)!, /^hud:/)
+  frame(9998, [])
+  assert.equal(h.link.inEditor(), false)
+  assert.equal(h.commands.at(-1), 'clearAim')
+  frame(9999, [1, 2])
+  assert.equal(h.session.error, 'invalid')
 })

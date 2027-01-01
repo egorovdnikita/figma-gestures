@@ -1,3 +1,4 @@
+import { desktopUI, handGeometry, installIcons } from './desktop'
 import { PairStats, secondPinchHint } from '../../controller/pair'
 import { Hold, defaultSteps } from '../../shared/handsFree'
 import { Tracker, prompts, nearestEdge } from '../../controller/tracking'
@@ -70,7 +71,6 @@ let gripHint = ''
 let gripCount = ''
 let session: Session = { stage: 'connecting' }
 let compact = false
-let returnCompact = false
 
 let pending: number | undefined
 let controlsKey = ''
@@ -227,8 +227,8 @@ function pairing() {
           'Доступ нужен только к видео.',
         ]
       : [
-          'Начни с меню жестов',
-          'Покажи ладонь и указательный палец другой руки на полсекунды. Затем выбирай инструмент щипком.',
+          'Управляй прямо на холсте',
+          'Укажи на слой и сделай щипок для выбора. Чтобы открыть меню, покажи ладонь и указательный палец другой руки.',
         ]
   status(
     error
@@ -246,10 +246,13 @@ function pairing() {
   text('help', help)
   get('pair').hidden = calibrating
   get('privacy').hidden = stage !== 'standby'
+  document.body.classList.toggle('intro', !calibrating)
+  get('quickStart').hidden = stage !== 'standby'
+  get('help').hidden = stage === 'standby'
   get('automatic').hidden = !!error || waiting || calibrating
   if (!calibrating) {
     const demo = stage === 'standby' ? demoMode : undefined
-    const [label, , example] = demo ? guide[demo] : (['Меню', '', 'menu'] as const)
+    const [label, , example] = demo ? guide[demo] : (['Выбор слоя', '', 'choose'] as const)
     text('guideNote', 'Наведи на жест, чтобы увидеть пример')
     text('cameraInfo', 'Пример · ' + label)
     get('stageView').style.setProperty('--inset', '0%')
@@ -258,7 +261,7 @@ function pairing() {
       text('pairTitle', names[demo])
       text('help', examples[demo])
     }
-    showGuide('demo', example, demo)
+    showGuide('none', example, demo)
   }
   text('connect', waiting ? 'Отменить' : calibrating ? 'Отключить' : error ? 'Повторить' : 'Включить камеру')
   button('connect').disabled = connecting
@@ -283,10 +286,11 @@ function sample(s: Sample) {
   const visible = [...observations, ...tracker.partials].sort((a, b) => a.hand.id - b.hand.id)
   const partial = tracker.partials.length > 0
   const hands = visible.map((o) => o.hand)
+  handGeometry(visible, s.width / s.height, s.time)
   if (session.stage === 'ready') {
     if (hands.length === 1 && hands[0].pose === 'point') {
       pointFrames++
-      if (document.hasFocus() && state?.active) focusedPoints++
+      if (link.inEditor() && state?.active) focusedPoints++
     }
     text(
       'pairStats',
@@ -353,7 +357,7 @@ function sample(s: Sample) {
     return
   }
   if (session.stage !== 'ready' || !state?.ready || document.hidden) return
-  const focused = document.hasFocus()
+  const focused = state.handsFree ? link.inEditor() : document.hasFocus()
   if (state.handsFree && !state.active && focused) {
     send({ type: 'focus' })
     return
@@ -543,7 +547,7 @@ function readout(s: State) {
             ? 'щипок'
             : 'два пальца'
   const hint =
-    (waitingForFocus ? 'Вернись в панель. Обзор включится сам' : '') ||
+    (waitingForFocus ? 'Вернись в Figma. Обзор включится сам' : '') ||
     (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
     (tracker.overlap ? 'Кисти перекрылись. Разведи руки' : '') ||
     (resume
@@ -554,7 +558,7 @@ function readout(s: State) {
     (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
     (s.handsFree && active && tracking && target.reason) ||
     notice ||
-    (!active && autoStart && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
+    (!active && autoStart && !document.hasFocus() ? 'Вернись в Figma для управления жестами' : '') ||
     (!active && autoStart ? 'Для продолжения покажи ладонь на полсекунды' : '') ||
     (s.handsFree && !tracking && !preview ? 'Ладонью двигай холст, указательным пальцем выбирай слой' : '') ||
     (s.handsFree && !tracking && preview ? 'Повтори прежний жест. Правка приостановлена' : '') ||
@@ -631,8 +635,8 @@ function readout(s: State) {
     !preview &&
     (s.hint.includes('для меню') || (!tracking && !notice && !tracker.overlap))
   ) {
-    text('cue', 'Открой меню жестом')
-    text('hint', 'Покажи ладонь и указательный палец другой руки на полсекунды')
+    text('cue', 'Покажи руку')
+    text('hint', 'Укажи на слой для выбора. Ладонь и указательный палец другой руки откроют меню.')
     showGuide(compact ? 'none' : 'coach', 'menu')
   } else {
     showGuide(
@@ -662,15 +666,18 @@ function readout(s: State) {
 function render() {
   const ready = session.stage === 'ready' && !!state?.ready
   const menu = ready && !!state?.palette
-  if (menu && compact) {
-    returnCompact = true
-    resize(false)
-  } else if (!menu && returnCompact) {
-    returnCompact = false
-    if (ready) resize(true)
-  }
+  const floating = ready && autoStart && !!(state?.handsFree || menu)
+  if (compact !== floating) resize(floating)
+  const dialog = floating && menu && ['type', 'menu', 'confirm'].includes(state!.palette!.phase)
+  document.body.dataset.surface = dialog ? state!.palette!.phase : floating ? 'tool' : 'standard'
+  get('toolBar').hidden = !floating || dialog
+  get('modalHead').hidden = get('modalFoot').hidden = !dialog
+  if (dialog && get('keyPreview').parentElement !== get('commandBar'))
+    get('commandBar').append(get('keyPreview'))
+  if (!dialog && get('keyPreview').parentElement !== get('coach')) get('coach').append(get('keyPreview'))
   get('palette').hidden = !menu
   document.body.classList.toggle('ready', ready)
+  if (ready) document.body.classList.remove('intro')
   document.body.classList.toggle('hands-free', autoStart)
   get('automatic').hidden = menu || !ready || !autoStart || (!state?.active && !state?.handsFree)
   get('manual').hidden = autoStart
@@ -682,7 +689,7 @@ function render() {
   get('actions').hidden = !ready
   button('disconnect').hidden = !ready
   button('disconnect').disabled = !ready
-  button('compact').hidden = !ready || menu
+  button('compact').hidden = true
   button('compact').disabled = !ready
   if (state) controls(state)
   else if (!controlsKey) controls({ mode: 'gap', step: 4, axis: 'all', target: { name: '', type: '' } })
@@ -694,6 +701,7 @@ function render() {
     return
   }
   readout(state)
+  if (floating) desktopUI(state, handCount, get('hint').textContent || state.hint)
 }
 
 const link = connection(
@@ -727,7 +735,7 @@ const link = connection(
     }
     if (firstReady && session.stage === 'ready') {
       if (!tracker.calibration.ready) tracker.calibration.useRange(next.range)
-      if (startOnReady && autoStart) resize(true)
+
       if (startOnReady) send({ type: !document.hidden && document.hasFocus() ? 'handsFree' : 'awaitFocus' })
       startOnReady = false
     }
@@ -757,10 +765,16 @@ select('axis').onchange = () => {
   axis = select('axis').value as Axis
   setTool('padding')
 }
-button('compact').onclick = () => {
-  resize(!compact)
-  render()
+button('toolPause').onclick = () => {
+  document.body.focus()
+  send({ type: 'pause' })
 }
+button('toolOff').onclick = () => link.disconnect()
+button('modalClose').onclick = () => {
+  document.body.focus()
+  send({ type: 'cancel' })
+}
+button('modalOff').onclick = () => link.disconnect()
 button('parent').onclick = () => send({ type: 'parent' })
 const moveButton = button('moveSelection')
 // При двойном клике под указателем может уже оказаться другая кнопка.
@@ -884,10 +898,11 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', () => {
   offHold.reset()
   startHold.reset()
-  if (state?.active && (state.mode === 'move' || state.handsFree)) send({ type: 'blur' })
+  if (state?.active && (state.handsFree ? !link.inEditor() : state.mode === 'move')) send({ type: 'blur' })
 })
 new MutationObserver(() => render()).observe(document.documentElement, {
   attributes: true,
   attributeFilter: ['class'],
 })
+installIcons()
 link.connect()

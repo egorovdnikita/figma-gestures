@@ -117,6 +117,16 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'ui':
       return (
         b.type === 'state' &&
+        (!b.desktop ||
+          (box(b.desktop.viewport) &&
+            box(b.desktop.panel) &&
+            box(b.desktop.bounds) &&
+            (!b.desktop.selectedBox || box(b.desktop.selectedBox)) &&
+            (!b.desktop.measure ||
+              (b.desktop.measure.length === 5 && b.desktop.measure.every(Number.isFinite))) &&
+            (!b.desktop.typeface ||
+              (b.desktop.typeface.length === 6 && b.desktop.typeface.every(Number.isFinite))) &&
+            (b.desktop.parent === undefined || typeof b.desktop.parent === 'string'))) &&
         (b.palette === undefined || validPalette(b.palette)) &&
         (b.range === undefined || validRange(b.range)) &&
         (b.radiusOnly === undefined || typeof b.radiusOnly === 'boolean') &&

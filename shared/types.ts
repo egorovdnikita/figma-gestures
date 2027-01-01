@@ -76,6 +76,15 @@ export type Command =
   | { type: 'mode'; mode: Mode; axis: Axis; step: number }
   | ({ type: 'frame'; edgeIds?: number[]; partial?: true } & Frame)
 export interface State {
+  desktop?: {
+    viewport: Box
+    panel: Box
+    bounds: Box
+    selectedBox?: Box
+    measure?: number[]
+    typeface?: number[]
+    parent?: string
+  }
   type: 'state'
   palette?: import('./commands').Palette
   frameTime?: number

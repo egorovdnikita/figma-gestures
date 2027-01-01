@@ -8,7 +8,8 @@ const encoder = new TextEncoder(),
   decoder = new TextDecoder('utf8', { fatal: true })
 export const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 export const unbase64 = (data: string) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-export type Control = 'start' | 'stop' | 'show' | 'hide' | 'pong' | 'clearAim' | `aim:${string}`
+export type Control =
+  'start' | 'stop' | 'show' | 'hide' | 'pong' | 'clearAim' | `aim:${string}` | `hud:${string}`
 export const statuses = [
   'aimShown',
   'aimInactive',
@@ -34,13 +35,16 @@ export interface Sample {
   detections: Detection[]
   fragments?: Fragment[]
   jpeg?: string
+  editor?: number[]
 }
 const valid = (x: unknown): x is number => typeof x === 'number' && x >= 0 && x <= 1
 export function observation(s: any): Sample {
   if (
     !s ||
     typeof s !== 'object' ||
-    Object.keys(s).some((k) => !['time', 'width', 'height', 'hands', 'jpeg'].includes(k)) ||
+    Object.keys(s).some((k) => !['time', 'width', 'height', 'hands', 'jpeg', 'editor'].includes(k)) ||
+    (s.editor !== undefined &&
+      (!Array.isArray(s.editor) || ![0, 4].includes(s.editor.length) || !s.editor.every(Number.isFinite))) ||
     !Number.isSafeInteger(s.time) ||
     s.time <= 0 ||
     ![s.width, s.height].every((n) => Number.isSafeInteger(n) && n >= 1 && n <= 8192) ||
@@ -72,13 +76,21 @@ export function observation(s: any): Sample {
     if (points.includes(null)) fragments.push({ side: h.side, points })
     else detections.push({ side: h.side, score: 1, points })
   }
-  return { width: s.width, height: s.height, time: s.time, detections, fragments, jpeg: s.jpeg }
+  return {
+    width: s.width,
+    height: s.height,
+    time: s.time,
+    detections,
+    fragments,
+    jpeg: s.jpeg,
+    editor: s.editor,
+  }
 }
 export function authenticate(key: Uint8Array, hello: string) {
-  if (key.length !== 32 || !/^gc3\.[A-Za-z0-9+/]{43}=$/.test(hello)) throw Error('version')
+  if (key.length !== 32 || !/^gc4\.[A-Za-z0-9+/]{43}=$/.test(hello)) throw Error('version')
   const nonce = base64(crypto.getRandomValues(new Uint8Array(32)))
   const derive = (use: string) =>
-    hmac(sha256, key, encoder.encode('gc3|' + use + '|' + hello.slice(4) + '|' + nonce))
+    hmac(sha256, key, encoder.encode('gc4|' + use + '|' + hello.slice(4) + '|' + nonce))
   const incoming = derive('camera'),
     outgoing = derive('panel')
   let tx = 0,
@@ -89,7 +101,7 @@ export function authenticate(key: Uint8Array, hello: string) {
     return data
   }
   return {
-    proof: 'gc3.' + nonce + '.' + base64(derive('proof')),
+    proof: 'gc4.' + nonce + '.' + base64(derive('proof')),
     seal: (cmd: Control) => chacha20poly1305(outgoing, iv(++tx)).encrypt(encoder.encode(cmd)),
     open: (data: ArrayBuffer): CameraStatus | Sample => {
       if (data.byteLength > 200000 || data.byteLength <= 16) throw Error('size')

@@ -7,6 +7,29 @@
     <!--STYLE-->
   </head>
   <body tabindex="-1">
+    <section id="toolBar" hidden>
+      <div id="toolIcon"></div>
+      <div id="toolInfo"><strong id="toolTitle"></strong><span id="toolHint"></span></div>
+      <button class="icon pauseIcon" id="toolPause" aria-label="Пауза" title="Пауза"></button>
+      <button
+        class="icon offIcon"
+        id="toolOff"
+        aria-label="Отключить камеру"
+        title="Отключить камеру"
+      ></button>
+    </section>
+    <section id="modalHead" hidden>
+      <i></i><strong id="dialogTitle"></strong>
+      <button
+        class="icon offIcon"
+        id="modalOff"
+        title="Отключить камеру"
+        aria-label="Отключить камеру"
+      ></button>
+      <button class="icon" id="modalClose" title="Закрыть меню" aria-label="Закрыть меню">
+        <svg viewBox="0 0 16 16"><path d="M3 3l10 10M3 13L13 3" /></svg>
+      </button>
+    </section>
     <header class="row">
       <div id="status" class="row" role="status">
         <i aria-hidden="true"></i>
@@ -46,8 +69,12 @@
       </section>
       <section id="pair" class="stack">
         <strong id="pairTitle">Управление жестами</strong>
+        <div id="quickStart" hidden>
+          <div><i data-pose="point"></i><i data-pose="pinch"></i><span>Укажи и сожми для выбора</span></div>
+          <div><i data-pose="open"></i><i data-pose="point"></i><span>Ладонь и палец откроют меню</span></div>
+        </div>
         <p id="help"></p>
-        <span id="privacy" hidden>Видео остаётся на Mac. Закроешь плагин — камера выключится.</span>
+        <span id="privacy" hidden>Видео остаётся на Mac.</span>
       </section>
       <section id="calibration" class="stack" hidden>
         <div class="row"><strong id="stage"></strong><button id="reset">Начать заново</button></div>
@@ -120,6 +147,12 @@
       </div>
     </main>
 
+    <section id="modalFoot" hidden>
+      <i id="nextIcon"></i>
+      <div><strong id="nextAction"></strong><span id="nextNote"></span></div>
+      <i data-pose="fist"></i>
+      <div><strong>Отмена</strong><span>Сожми кулак</span></div>
+    </section>
     <footer>
       <div
         id="progress"

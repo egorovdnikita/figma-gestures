@@ -11,16 +11,16 @@ struct Wire {
   private var outgoing: UInt64 = 0
   private var incoming: UInt64 = 0
   init(key: Data) { root = SymmetricKey(data: key) }
-  var challenge: Data { Data("gc3.\(nonce)".utf8) }
+  var challenge: Data { Data("gc4.\(nonce)".utf8) }
   var authenticated: Bool { sending != nil }
   mutating func accept(_ data: Data) throws {
     let fields = String(decoding: data, as: UTF8.self).split(
       separator: ".", omittingEmptySubsequences: false)
-    guard !authenticated, fields.count == 3, fields[0] == "gc3",
+    guard !authenticated, fields.count == 3, fields[0] == "gc4",
       Data(base64Encoded: String(fields[1]))?.count == 32,
       let proof = Data(base64Encoded: String(fields[2]))
     else { throw WireError.invalid }
-    func context(_ purpose: String) -> Data { Data("gc3|\(purpose)|\(nonce)|\(fields[1])".utf8) }
+    func context(_ purpose: String) -> Data { Data("gc4|\(purpose)|\(nonce)|\(fields[1])".utf8) }
     guard
       HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: context("proof"), using: root)
     else { throw WireError.invalid }
@@ -42,7 +42,7 @@ struct Wire {
     return box.ciphertext + box.tag
   }
   mutating func open(_ data: Data) throws -> Command {
-    guard let key = receiving, data.count > 16, data.count <= 256 else { throw WireError.invalid }
+    guard let key = receiving, data.count > 16, data.count <= 4096 else { throw WireError.invalid }
     let box = try ChaChaPoly.SealedBox(
       nonce: Self.number(incoming + 1), ciphertext: data.dropLast(16), tag: data.suffix(16))
     let raw = try ChaChaPoly.open(box, using: key)
@@ -52,7 +52,8 @@ struct Wire {
   }
 }
 enum Command: Equatable {
-  case start, stop, show, hide, pong, aim(Aim?)
+  case start, stop, show, hide, pong
+  case aim(Aim?)
   static func decode(_ bytes: Data) throws -> Command {
     switch String(decoding: bytes, as: UTF8.self) {
     case "start": return .start
@@ -62,6 +63,13 @@ enum Command: Equatable {
     case "pong": return .pong
     case "clearAim": return .aim(nil)
     default:
+      if bytes.starts(with: Data("hud:".utf8)) {
+        let desktop = try JSONDecoder().decode(Desktop.self, from: bytes.dropFirst(4))
+        try desktop.validate()
+        var aim = try Aim(desktop.base)
+        aim.desktop = desktop
+        return .aim(aim)
+      }
       guard bytes.starts(with: Data("aim:".utf8)) else { throw WireError.invalid }
       return .aim(try Aim(JSONDecoder().decode([Double].self, from: bytes.dropFirst(4))))
     }
@@ -81,6 +89,7 @@ struct Observation: Codable {
   let height: Int
   let hands: [Pose]
   var jpeg: Data? = nil
+  var editor: [Double]? = nil
 }
 func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 func unixMilliseconds() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }

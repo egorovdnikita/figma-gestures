@@ -13,6 +13,8 @@ func tests() throws {
   check(aim.fresh(at: stamp + 200) && !aim.fresh(at: stamp + 201) && !aim.fresh(at: stamp - 51), "свежесть указателя")
   check(aim.canvas(in: aim.window, backing: 1) == CGRect(x: 2010, y: 69, width: 1347, height: 904), "второй экран и вкладки")
   check(aim.canvas(in: aim.window.offsetBy(dx: 80, dy: 0), backing: 1) == nil, "другое окно")
+  check(Aim.samePosition(aim.window, aim.window.offsetBy(dx: 1, dy: -1)), "дробный сдвиг холста")
+  check(!Aim.samePosition(aim.window, aim.window.offsetBy(dx: 20, dy: 0)), "перемещение окна")
   var retina = geometry
   retina[5] = 2
   check(try Aim(retina).canvas(in: aim.window, backing: 2) == aim.canvas(in: aim.window, backing: 1), "Retina")
@@ -36,9 +38,9 @@ func tests() throws {
   func derive(_ label: String) -> Data {
     Data(
       HMAC<SHA256>.authenticationCode(
-        for: Data("gc3|\(label)|\(challenge)|\(client)".utf8), using: SymmetricKey(data: root)))
+        for: Data("gc4|\(label)|\(challenge)|\(client)".utf8), using: SymmetricKey(data: root)))
   }
-  let proof = Data("gc3.\(client).\(derive("proof").base64EncodedString())".utf8)
+  let proof = Data("gc4.\(client).\(derive("proof").base64EncodedString())".utf8)
   try wire.accept(proof)
   var other = Wire(key: root)
   do {

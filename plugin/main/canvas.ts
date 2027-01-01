@@ -48,7 +48,7 @@ export function inside(node: SceneNode, p: Point) {
   }
   return true
 }
-function boundsOf(node: SceneNode): Box {
+export function boundsOf(node: SceneNode): Box {
   const [[a, b, x], [c, d, y]] = node.absoluteTransform
   return {
     x,

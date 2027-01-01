@@ -24,6 +24,7 @@ final class Server {
   private var clients = [ObjectIdentifier: Client]()
   private var owner: Client?
   private let timer: DispatchSourceTimer
+  var checkEditor: ((@escaping ([Double]) -> Void) -> Void)?
   var onAim: (Aim?, @escaping (Status) -> Void) -> Void = { _, _ in }
   private var lastAimStatus: Status?
   private func draw(_ aim: Aim?) {
@@ -31,7 +32,8 @@ final class Server {
     onAim(aim) { [weak self, weak client = owner] status in
       self?.queue.async { [weak self, weak client] in
         guard let self, let client, self.owner === client, client.running,
-          self.lastAimStatus != status else { return }
+          self.lastAimStatus != status
+        else { return }
         self.lastAimStatus = status
         self.status(client, status)
       }
@@ -45,7 +47,7 @@ final class Server {
     self.queue = queue
     let options = NWProtocolWebSocket.Options()
     options.autoReplyPing = true
-    options.maximumMessageSize = 256
+    options.maximumMessageSize = 4096
     let tcp = NWProtocolTCP.Options()
     tcp.noDelay = true
     let params = NWParameters(tls: nil, tcp: tcp)
@@ -187,10 +189,24 @@ final class Server {
         },
         frame: { [weak self, weak p] observation in
           guard let self, let p, p === self.owner, p.running, p.pending < 2 else { return }
-          var current = observation
-          if !p.preview { current.jpeg = nil }
-          if let data = try? JSONEncoder().encode(current) { self.write(p, data) }
+          guard let check = self.checkEditor else { return self.emit(observation, to: p) }
+          check { [weak self, weak p] rect in
+            self?.queue.async { [weak self, weak p] in
+              guard let self, let p, p === self.owner, p.running, p.pending < 2,
+                unixMilliseconds() - observation.time <= 200
+              else { return }
+              var current = observation
+              current.editor = rect
+              self.emit(current, to: p)
+            }
+          }
         })
     }
+  }
+
+  private func emit(_ observation: Observation, to p: Client) {
+    var current = observation
+    if !p.preview { current.jpeg = nil }
+    if let data = try? JSONEncoder().encode(current) { write(p, data) }
   }
 }

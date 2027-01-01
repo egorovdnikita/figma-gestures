@@ -33,8 +33,13 @@ async function js(file: string, target: string) {
 const ui = await js('plugin/ui/index.ts', 'es2020')
 const main = await js('plugin/main/index.ts', 'es2017')
 const css = await readFile('plugin/ui/style.css', 'utf8')
+let tokens = ''
+for (const name of ['open', 'pinch', 'point', 'fist', 'thumb', 'two']) {
+  const data = await readFile('assets/gestures/' + name + '.png')
+  tokens += '[data-pose="' + name + '"]{--hand:url(data:image/png;base64,' + data.toString('base64') + ')}'
+}
 const html = (await readFile('plugin/ui/index.html', 'utf8'))
-  .replace('<!--STYLE-->', () => '<style>' + css + '</style>')
+  .replace('<!--STYLE-->', () => '<style>' + css + tokens + '</style>')
   .replace('<!--SCRIPT-->', () => '<script>' + ui + '</script>')
 if (!html.includes(ui) || !html.includes(css) || ui.includes('</script>'))
   throw Error('Повреждена сборка панели')

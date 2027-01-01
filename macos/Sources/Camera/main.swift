@@ -49,6 +49,9 @@ server.failure = { e in
 }
 server.listening = { _ in save("service", "ready") }
 let overlay = Overlay()
+server.checkEditor = { reply in
+  DispatchQueue.main.async { reply(overlay.editorBounds()) }
+}
 server.onAim = { value, report in
   DispatchQueue.main.async {
     if let status = overlay.update(value) { report(status) }

@@ -7,6 +7,7 @@ struct Aim: Equatable {
   let point: CGPoint
   let density, angle, radius: CGFloat
   let armed: Bool
+  var desktop: Desktop?
 
   init(_ n: [Double]) throws {
     guard n.count == 19, let stamp = Int64(exactly: n[0]), stamp > 0,
@@ -25,6 +26,11 @@ struct Aim: Equatable {
     angle = n[16]
     radius = n[17]
     armed = n[18] == 1
+  }
+
+  static func samePosition(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 &&
+      abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
   }
 
   func fresh(at t: Int64) -> Bool { time >= t - 200 && time <= t + 50 }
