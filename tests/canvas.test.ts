@@ -185,9 +185,17 @@ test('Изменение viewport перед щипком сбрасывает �
   assert.deepEqual(page.selection, [])
 })
 
-test('Ранний щипок, другая рука и устаревший кандидат не меняют выделение', () => {
+test('Выбор · щипок сразу после первого наведения выбирает видимый слой', () => {
+  const { canvas, layer, page } = setup()
+  const tile = layer('Tile', 0, 0, 300, 300)
+  canvas.select({ time: 0, hands: [hand(0.2, 0.2, 'point')] })
+  assert.deepEqual(page.selection, [])
+  canvas.select({ time: 33, hands: [hand(0.4, 0.5, 'pinch')] })
+  assert.equal(page.selection[0], tile)
+})
+test('Другая рука и устаревший кандидат не меняют выделение', () => {
   for (const [time, id] of [
-    [110, 1],
+    [33, 2],
     [250, 2],
     [600, 1],
   ]) {
@@ -273,7 +281,7 @@ test('Наведение на дочерний слой не меняет выд
   page.selection = [previous]
   const point = hand(0.45, 0.4, 'point')
   canvas.select({ time: 100, hands: [point] })
-  assert.equal(canvas.map?.armed, false)
+  assert.equal(canvas.map?.armed, true)
   assert.equal(canvas.map?.ancestor, 'Card')
   assert.equal(canvas.map?.candidate, 'Cover')
   canvas.select({ time: 310, hands: [point] })

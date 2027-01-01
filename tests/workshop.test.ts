@@ -87,10 +87,10 @@ async function start() {
     feed(16, hand('point'), hand('open', 0.7, 0.5, 2))
     assert.equal(h.state.palette?.menu, 'main')
   }
-  function choose(index: number, slow = false) {
+  function choose(index: number) {
     const rows = h.state.palette?.menu === 'main' ? 4 : 3
-    feed(slow ? 23 : 7, hand('point', ((index % 3) + 0.5) / 3, (Math.floor(index / 3) + 0.5) / rows))
-    if (!slow) feed(3, hand('pinch'))
+    feed(7, hand('point', ((index % 3) + 0.5) / 3, (Math.floor(index / 3) + 0.5) / rows))
+    feed(3, hand('pinch'))
   }
   function say(phrase: string) {
     h.send({ type: 'listen' })
@@ -211,15 +211,19 @@ test('Вложенность · Auto Layout показывает место и �
   assert.equal(page.selection[0].parent, card)
   assert.equal(card.children[1], page.selection[0])
 })
-test('Наведение · без щипка на плитке «Макет» и управлении отступами', async () => {
+test('Меню · долгое наведение не открывает раздел, щипок сразу выбирает плитку', async () => {
   const { h, card, menu, choose, feed, approve } = await start()
   menu()
-  choose(9, true)
+  feed(125, hand('point', 0.15, 0.875))
+  assert.equal(h.state.palette?.menu, 'main')
+  assert.equal(h.state.palette?.index, 9)
+  assert.equal(h.state.palette?.progress, 0)
+  feed(1, hand('pinch'))
   assert.equal(h.state.palette?.menu, 'layout')
-  feed(5, hand('point', 0.48, 0.5))
-  choose(6, true)
+  feed(1, hand('point', 0.15, 0.85))
+  feed(1, hand('pinch'))
   assert.equal(h.state.palette?.menu, 'sides')
-  choose(0, true)
+  choose(0)
   assert.equal(h.state.palette?.number, 12)
   feed(4, hand('point', 0.4, 0.5))
   feed(4, hand('point', 0.4, 0.45))
@@ -229,15 +233,21 @@ test('Наведение · без щипка на плитке «Макет» �
   assert.equal(card.paddingRight, 20)
   assert.equal(h.commits, 1)
 })
-test('Клавиатура · длительное наведение даёт один символ, после ухода можно повторить', async () => {
+test('Клавиатура · наведение ничего не печатает, одно касание даёт одну букву', async () => {
   const { h, menu, choose, feed } = await start()
   menu()
-  choose(5, true)
-  feed(65, hand('point', 0.05, 0.05))
+  choose(5)
+  const key = hand('point', 0.05, 0.05)
+  feed(125, key)
+  assert.equal(h.state.palette?.content, '')
+  feed(20, hand('pinch'))
   assert.equal(h.state.palette?.content, 'й')
-  feed(6, hand('point', 0.5, 0.5))
-  feed(25, hand('point', 0.05, 0.05))
+  feed(1, key)
+  feed(1, hand('pinch'))
   assert.equal(h.state.palette?.content, 'йй')
+  feed(100, hand('point', 0.94, 0.94))
+  assert.equal(h.state.palette?.phase, 'type')
+  assert.equal(h.commits, 0)
 })
 test('Сетка · исходный слой и пять копий с настройкой интервала двумя ладонями', async () => {
   const { h, page, card, menu, choose, feed, approve } = await start()
@@ -311,7 +321,7 @@ test('Ручка интервала · после потери ладонь не
   drag.update(hand('pinch', 0.1, 0.1), 450)
   assert.equal(drag.change.delta, 9)
 })
-test('Выбор без щипка · задержка на слое и добавление соседа к выделению', async () => {
+test('Слой и мультивыбор · пять секунд наведения ничего не выбирают, щипок выбирает один раз', async () => {
   const { h, page, build, feed, menu, choose, card } = await start()
   const b = build('RECTANGLE')
   Object.assign(b, {
@@ -322,7 +332,9 @@ test('Выбор без щипка · задержка на слое и доба
     ],
     absoluteBoundingBox: { x: 400, y: 175, width: 160, height: 100 },
   })
-  feed(25, hand('point', 0.42, 0.4))
+  feed(125, hand('point', 0.42, 0.4))
+  assert.equal(page.selection[0], card)
+  feed(1, hand('pinch'))
   assert.equal(page.selection[0], b)
   h.events.selectionchange()
   menu()
@@ -331,7 +343,9 @@ test('Выбор без щипка · задержка на слое и доба
   feed(5, hand('open'))
   await tick()
   assert.ok(h.state.adding)
-  feed(24, hand('point', 0.05, 0.05))
+  feed(125, hand('point', 0.05, 0.05))
+  assert.equal(page.selection.length, 1)
+  feed(8, hand('pinch'))
   assert.equal(page.selection.length, 2)
   assert.equal(page.selection[1], card)
   feed(11, hand('open'))
@@ -499,4 +513,17 @@ test('Захват · просроченная ручка не превраща�
   feed(4, hand('pinch', 0.6, 0.6))
   assert.equal(h.state.preview, undefined)
   assert.equal(card.x, 0)
+})
+
+test('Ручка · первый кадр наведения допускает щипок, простое наведение не меняет слой', async () => {
+  const { h, feed, card } = await start()
+  feed(100, hand('point', 0.16, 0.2))
+  assert.equal(!!h.state.preview, false)
+  assert.equal(h.commits, 0)
+  feed(4, hand('open'))
+  feed(1, hand('point', 0.16, 0.2))
+  assert.equal(h.state.handle, 1)
+  feed(1, hand('pinch', 0.35, 0.4))
+  assert.equal(h.state.mode, 'size')
+  assert.equal(h.state.preview?.box?.width, card.width)
 })

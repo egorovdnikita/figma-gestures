@@ -2,7 +2,6 @@ import type { Observed, Point } from './tracking'
 
 type Aim = {
   id: number
-  since: number
   last: number
   tip: Point
   center: Point
@@ -34,7 +33,7 @@ export class Pointing {
       const drift = distance(a.center, center) / palm
       const reach = distance(a.tip, tip) / palm
       const closing = a.gap - pinch
-      if (at - a.since >= 90 && drift < 0.16 && closing > (a.closing === undefined ? 0.04 : 0.018)) {
+      if (drift < 0.16 && closing > (a.closing === undefined ? 0.04 : 0.018)) {
         a.closing ??= at
         if (at - a.closing <= 350) {
           a.last = at
@@ -51,6 +50,6 @@ export class Pointing {
         return
       }
     }
-    this.aim = { id: hand.id, since: at, last: at, tip, center, cursor: { x: hand.x, y: hand.y }, gap: pinch }
+    this.aim = { id: hand.id, last: at, tip, center, cursor: { x: hand.x, y: hand.y }, gap: pinch }
   }
 }

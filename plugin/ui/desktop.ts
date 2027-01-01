@@ -84,7 +84,7 @@ export function desktopPacket(
     dark,
     rows: p?.menu === 'main' ? 4 : 3,
     marks: s.handles?.map(([x, y, k]) => [(x - b.x) * z, (y - b.y) * z, k]) ?? [],
-    hot: s.preview || s.progress === 1 ? (s.handle ?? -1) : -1,
+    hot: s.handle ?? -1,
     container: toScreen(s.drop?.box),
     insertion: toScreen(s.drop?.line),
     panel: box(d.panel),
@@ -150,7 +150,7 @@ export function desktopUI(s: State, count: number, hint: string) {
     const [pose, action, note] = menuCue(p, count)
     set('nextAction', action)
     el('nextAction').title = action
-    set('nextNote', pose === 'pinch' && !p.lesson ? 'Задержи палец или сделай щипок' : note)
+    set('nextNote', note)
     el('nextIcon').dataset.pose = pose
     return
   }
@@ -165,7 +165,7 @@ export function desktopUI(s: State, count: number, hint: string) {
           ? 'Выбран ' + name
           : 'Выбор слоя'
     if (m?.pointing && m.candidate)
-      subtitle = m.candidate === name ? 'Наведи на ручку для правки' : 'Задержи палец для выбора'
+      subtitle = m.candidate === name ? 'Наведи на ручку для правки' : 'Выбери щипком'
     else if (s.hint.includes('родителя')) heading = 'Выбор родителя'
     else if (s.hint.includes('Отпусти')) subtitle = 'Отпусти щипок'
     else if (dParent(s)) subtitle = 'Два указательных выберут ' + dParent(s)
@@ -201,9 +201,7 @@ export function desktopUI(s: State, count: number, hint: string) {
       ['Перемещение', 'Размер', 'Поворот', 'Интервал', 'Отступы', 'Радиус'][s.handle] +
       (s.preview ? ' · ' + s.preview.value : '')
     subtitle = !s.preview
-      ? s.progress === 1
-        ? 'Цель закреплена · щипок'
-        : 'Задержи палец на ручке'
+      ? 'Сделай щипок и тяни'
       : !s.tracking
         ? 'Верни щипок'
         : s.handle === 2
@@ -215,7 +213,7 @@ export function desktopUI(s: State, count: number, hint: string) {
   if (s.hint === 'Укажи на ручку заново') subtitle = s.hint
   if (s.adding) {
     heading = 'Выбрать ещё'
-    subtitle = 'Укажи на слои · ладонь завершит'
+    subtitle = 'Щипок добавит · ладонь завершит'
   }
   if (s.drop) heading = 'Внутри ' + s.drop.name + (s.drop.line ? ' · Auto Layout' : '')
   if (s.target.reason && !p) subtitle = s.target.reason

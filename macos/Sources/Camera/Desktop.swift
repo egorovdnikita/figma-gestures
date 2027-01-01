@@ -418,7 +418,7 @@ extension DesktopView {
         item(394, 166, ["fist"], "Отмена", "Сожми кулак")
       } else if choosing {
         item(8, 158, ["point"], "Навести", "Укажи на слой", !d.holding && !a.armed)
-        item(172, 172, ["point"], "Выбрать", "Задержи палец", a.armed)
+        item(172, 172, ["pinch"], "Выбрать", "Сделай щипок", a.armed)
         item(350, 210, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent)
         if d.holding { fill(CGRect(x: 358, y: 61, width: 194 * d.progress, height: 2), .white) }
       } else {

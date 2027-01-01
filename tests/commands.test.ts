@@ -374,13 +374,13 @@ test('Меню · после смены руки у края нельзя выб
   assert.equal(h.commits, 0)
 })
 
-test('Меню · подсветка готовности соответствует удержанию, пропаже руки и переходу в клавиатуру', async () => {
+test('Меню · подсветка сразу готова к щипку и гаснет при потере руки и переходе в клавиатуру', async () => {
   const { h, menu, feed, hand } = await scene()
   menu()
   const aim = hand('point', 0.84, 0.375)
   feed(1, aim)
   assert.equal(h.state.palette?.index, 5)
-  assert.equal(h.state.palette?.armed, undefined)
+  assert.equal(h.state.palette?.armed, true)
   feed(4, aim)
   assert.equal(h.state.palette?.armed, true)
   feed(1)

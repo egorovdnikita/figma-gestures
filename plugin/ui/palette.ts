@@ -145,7 +145,6 @@ export function paletteView(p: Palette, s: State) {
   if (drawing && s.map) place(p, s.map)
   if (grid.hidden) return
   grid.classList.toggle('expanded', p.menu === 'main' && !typing)
-  grid.style.setProperty('--dwell', String(p.progress))
   const key = [p.menu, p.phase, p.keyboard, p.upper, p.labels?.join('|')].join('/')
   if (key !== last) {
     last = key

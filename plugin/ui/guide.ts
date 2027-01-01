@@ -3,7 +3,7 @@ import { modes, type Mode, type State } from '../../shared/types'
 
 export const guide: Record<Mode, [string, string, Example]> = {
   browse: ['Обзор', 'Ладонь', 'pan'],
-  select: ['Выбор', 'Задержи палец', 'choose'],
+  select: ['Выбор', 'Укажи и сожми', 'choose'],
   move: ['Перенос', 'Щипок', 'move'],
   size: ['Размер', 'Два щипка', 'size'],
   rotate: ['Поворот', 'Ладонь + щипок', 'rotate'],
@@ -14,7 +14,7 @@ export const guide: Record<Mode, [string, string, Example]> = {
 }
 export const examples: Record<Mode, string> = {
   browse: 'Веди открытую ладонь, чтобы двигать холст. Две ладони меняют масштаб.',
-  select: 'Веди указатель по холсту. Задержи палец над слоем.',
+  select: 'Укажи на слой и сделай щипок.',
   move: 'На выбранном слое удержи щипок 0,2 с и веди кисть. Отпусти щипок, чтобы закончить.',
   size: 'Сделай два щипка. Сближай кисти, чтобы уменьшить слой, разводи, чтобы увеличить. Раскрой ладони.',
   rotate: 'Оставь одну ладонь открытой. Второй рукой сделай щипок, поверни кисть и отпусти.',
@@ -39,7 +39,7 @@ export function cueFor(s: State, count: number, overlap: boolean, off: boolean, 
   if (s.mode === 'browse') return count === 2 ? ['zoom', 'Масштаб холста'] : ['pan', 'Двигай холст ладонью']
   if (s.hint === 'Удержи оба пальца для выбора родителя') return ['point', 'Два указательных · 0,7 с']
   if (s.mode === 'select')
-    return s.map?.candidate ? ['choose', 'Задержи палец над слоем'] : ['point', 'Укажи на слой']
+    return s.map?.candidate ? ['choose', 'Укажи на слой и сделай щипок'] : ['point', 'Укажи на слой']
   if (s.mode === 'move') return s.preview ? ['move', 'Веди кисть со щипком'] : ['pinch', 'Соедини два пальца']
   if (s.mode === 'rotate' && !auto) return ['pinch', 'Поверни кисть со щипком']
   if (s.mode === 'rotate') return ['rotate', s.preview ? 'Поверни кисть со щипком' : 'Удержи щипок и ладонь']

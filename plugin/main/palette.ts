@@ -5,7 +5,7 @@ import { catalog, initialNumber, numeric, type Options, type Resource } from './
 import { description, type Intent } from '../../shared/intent'
 import { toPage } from './canvas'
 
-const aim = 'Задержи палец на команде. Кулак — выход'
+const aim = 'Сделай щипок для выбора. Кулак — выход'
 type Point = { x: number; y: number }
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 // Когда палец начинает сгибаться, оставляем небольшой запас у границы
@@ -38,9 +38,6 @@ export class PaletteGesture {
   private latched = false
   private samples: Point[] = []
   constructor(readonly bounds: Box) {}
-  private dwell = new Hold()
-  private blockedCell?: number
-  private afterDwell?: Point
   private resources: Resource[] = []
   private page = 0
   private load = 0
@@ -61,19 +58,12 @@ export class PaletteGesture {
     }
     if (h.pose === 'fist') {
       if (this.hold.check('exit', time, 320)) return 'cancel' as const
-    } else if (l.step === 0) {
-      l.x = h.x
-      l.y = h.y
-      if (
-        this.hold.check(
-          h.pose === 'point' && Math.hypot(h.x - 0.5, h.y - 0.5) < 0.17 ? 'choose' : '',
-          time,
-          520,
-        )
-      )
-        l.step = 1
-    } else if (l.step === 1) {
-      if (this.hold.check(h.pose === 'pinch' ? 'grip' : '', time, 160)) {
+    } else if (l.step === 0 || l.step === 1) {
+      if (h.pose === 'point') {
+        l.x = h.x
+        l.y = h.y
+        l.step = Math.hypot(h.x - 0.5, h.y - 0.5) < 0.17 ? 1 : 0
+      } else if (l.step === 1 && h.pose === 'pinch') {
         this.demoStart = h
         l.step = 2
         l.x = l.y = 0.5
@@ -161,7 +151,6 @@ export class PaletteGesture {
     v.hint = 'Размер сохранён. Повтори щипок'
   }
   lost() {
-    this.dwell.reset()
     this.spread = this.adjust = undefined
     this.resume.reset()
     this.view.suspended = undefined
@@ -194,21 +183,18 @@ export class PaletteGesture {
   }
   private pick(index: number) {
     const v = this.view
-    this.dwell.reset()
     this.hold.reset()
     v.armed = undefined
     v.cursor = undefined
     v.index = undefined
     v.progress = 0
     this.latched = true
-    this.blockedCell = undefined
-    this.afterDwell = undefined
     this.point = undefined
     this.samples = []
     if (v.phase === 'type') {
       const key = index < 35 ? letters[v.keyboard!][index] : keyTools[index - 35]
       const content = v.content || ''
-      v.hint = 'Задержи палец на букве. Закончи на «Готово»'
+      v.hint = 'Вводи буквы щипком. Закончи на «Готово»'
       if (key === 'Аа') v.upper = !v.upper
       else if (key === 'Язык') v.keyboard = v.keyboard === 'ru' ? 'en' : 'ru'
       else if (key === '123') v.keyboard = v.keyboard === 'num' ? 'ru' : 'num'
@@ -292,7 +278,7 @@ export class PaletteGesture {
       v.phase = 'type'
       v.keyboard = 'ru'
       v.content = ''
-      v.hint = 'Задержи палец на букве. Закончи на «Готово»'
+      v.hint = 'Вводи буквы щипком. Закончи на «Готово»'
     } else if (shapes.some((s) => s === tool)) {
       v.phase = 'place'
       v.hint = 'Укажи место. Сделай щипок и растяни фигуру'
@@ -400,7 +386,6 @@ export class PaletteGesture {
     }
     const h = hands[0]
     if (h.pose === 'fist') {
-      this.dwell.reset()
       if (text) v.hint = 'Удержи кулак для отмены'
       if (this.drag) this.suspend()
       else if (v.phase === 'confirm') {
@@ -412,13 +397,6 @@ export class PaletteGesture {
       if (this.hold.check('exit' + h.id, time, 320)) return 'cancel'
       v.progress = this.hold.progress
       return
-    }
-    if (h.pose !== 'point') {
-      this.dwell.reset()
-      if (h.pose === 'open') {
-        this.blockedCell = undefined
-        this.afterDwell = undefined
-      }
     }
     if (text && h.pose !== 'point') return this.placeText(h, time)
     if (v.phase === 'drag' || v.phase === 'confirm') {
@@ -478,7 +456,9 @@ export class PaletteGesture {
     if (h.pose === 'point') {
       this.release.reset()
       if (text) v.hint = pointText
+      this.hold.reset()
       this.latched = false
+      const changedHand = this.point && this.point.id !== h.id
       if (this.point?.id !== h.id || time - this.point.at > 160) {
         this.samples = []
         this.point = undefined
@@ -506,31 +486,12 @@ export class PaletteGesture {
       }
       v.cursor = p
       v.index = v.phase === 'place' ? undefined : index
-      if (this.point?.index !== index) this.point = undefined
-      if (this.point || this.hold.check('aim' + h.id + '/' + index, time, 100)) {
-        this.point = { id: h.id, at: time, index, cursor: p }
-        v.armed = true
-        if (text) v.hint = openText
-        v.progress = 0
-        if (v.phase !== 'place') {
-          if (this.afterDwell && Math.hypot(this.afterDwell.x - h.x, this.afterDwell.y - h.y) > 0.066)
-            this.afterDwell = undefined
-          if (this.blockedCell !== index) this.blockedCell = undefined
-          if (this.blockedCell === undefined && !this.afterDwell) {
-            const chosen = this.dwell.check(h.id + '/' + index, time, v.phase === 'type' ? 550 : 650)
-            v.progress = this.dwell.progress
-            if (chosen) {
-              this.author = h.id
-              this.pick(index)
-              this.blockedCell = index
-              this.afterDwell = h
-            }
-          }
-        }
-      } else {
-        this.dwell.reset()
-        v.progress = this.hold.progress
-      }
+      // При подмене кисти сбрасываем прежнюю цель. Новая рука должна сама указать место.
+      if (changedHand) return
+      this.point = { id: h.id, at: time, index, cursor: p }
+      v.armed = true
+      if (text) v.hint = openText
+      v.progress = 0
       return
     }
     if (h.pose === 'pinch' && !this.latched && this.point?.id === h.id && time - this.point.at <= 350) {

@@ -92,21 +92,16 @@ let pointedAt = 0
 const pointerSamples: Hand[] = []
 let pairedAt = 0
 
-const dwell = new Hold()
 let hovered: Handle | undefined, direct: HandleDrag | undefined
-const gripDelay = 120
 let gripLast = 0,
   gripView = ''
 let gripAt = 0,
-  gripId = 0,
-  anchorPoint: { x: number; y: number } | undefined
+  gripId = 0
 let adding = false
 function forgetPoint() {
-  dwell.reset()
   hovered = undefined
   gripAt = gripLast = 0
   gripView = ''
-  anchorPoint = undefined
 }
 function gripContext() {
   const { bounds: b, zoom } = figma.viewport
@@ -127,7 +122,8 @@ function aimHandle(m: Frame) {
     gripLast = m.time
   } else if (
     previous &&
-    gripLast - gripAt >= gripDelay &&
+    !handle &&
+    gripLast > gripAt &&
     m.time - gripLast <= 180 &&
     points.some((r) => sameHandle(r, previous)) &&
     Math.hypot(previous.x - p.x, previous.y - p.y) * figma.viewport.zoom <= 100
@@ -141,40 +137,7 @@ function aimHandle(m: Frame) {
     gripView = view
     gripAt = gripLast = m.time
   }
-  return hovered && gripLast - gripAt >= gripDelay ? hovered : undefined
-}
-function pointAt(m: Frame) {
-  const h = m.hands[0],
-    p = canvas.map?.pointer
-  if (!p || h.pose !== 'point') return
-  const selected = figma.currentPage.selection
-  const candidate = canvas.candidate
-  if (hovered) {
-    dwell.reset()
-    canvas.progress = Math.min(1, (gripLast - gripAt) / gripDelay)
-    canvas.hint = labels[hovered.kind] + (canvas.progress === 1 ? ' · Сведи пальцы' : ' · Задержи палец')
-    return
-  }
-  if (!candidate || selected.some((n) => n.id === candidate.id)) {
-    dwell.reset()
-    return
-  }
-  if (!anchorPoint || Math.hypot(p.x - anchorPoint.x, p.y - anchorPoint.y) * figma.viewport.zoom > 21) {
-    anchorPoint = p
-    dwell.reset()
-  }
-  if (dwell.check(h.id + '/' + candidate.id, m.time, 520)) {
-    if (adding && selected.length && selected[0].parent?.id !== candidate.parent?.id) {
-      notice('Нужны слои одного родителя')
-      return
-    }
-    const next = adding ? [...selected, candidate] : [candidate]
-    ownSelection = next.map((n) => n.id).join(',')
-    figma.currentPage.selection = next
-    if (!adding) notice('Выбран ' + candidate.name, 550)
-    refresh()
-  }
-  canvas.progress = dwell.progress
+  return hovered
 }
 function beginDirect(handle: Handle, h: Hand, time: number) {
   clear()
@@ -483,9 +446,15 @@ function route(m: Frame): Frame | undefined {
     return
   }
   if (adding && !(hands.length === 1 && h.pose === 'point')) {
-    dwell.reset()
-    pointedAt = 0
     last = time
+    if (hands.length === 1 && h.pose === 'pinch' && pointedAt && time - pointedAt <= 350) {
+      const result = canvas.select(m, undefined, true)
+      if (result === 'added') {
+        ownSelection = figma.currentPage.selection.map((n) => n.id).join(',')
+        refresh()
+      } else if (result === 'differentParent') notice('Нужны слои одного родителя')
+    }
+    if (hands.length !== 1 || h.pose !== 'other') pointedAt = 0
     if (hands.length === 1 && actionHold.check(h.pose === 'open' ? 'finish' + h.id : '', time, 350)) {
       adding = false
       clear()
@@ -557,7 +526,6 @@ function route(m: Frame): Frame | undefined {
     if (
       hovered &&
       gripId === h.id &&
-      gripLast - gripAt >= gripDelay &&
       time - gripLast <= 350 &&
       gripView === gripContext() &&
       controls().some((r) => sameHandle(r, hovered!))
@@ -573,7 +541,6 @@ function route(m: Frame): Frame | undefined {
     return
   }
   if (!mode) {
-    dwell.reset()
     if (gesture.phase === 'hold') gesture.reset()
     if (isCanvas() && time - pointedAt > 350) canvas.reset()
     return
@@ -657,7 +624,7 @@ async function runChoice(menu: PaletteGesture, choice: Choice) {
       return
     }
     if (choice.tool === 'multi') {
-      closeMenu('Укажи на слои по очереди. Ладонь завершит выбор')
+      closeMenu('Щипок добавит слой. Ладонь завершит выбор')
       adding = true
       state.mode = 'select'
       lastCommand = ''
@@ -845,7 +812,7 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
     } else {
       const locked = state.handsFree ? aimHandle(m) : undefined
       canvas.select(m, locked)
-      if (state.handsFree) pointAt(m)
+      if (locked) canvas.hint = labels[locked.kind] + ' · Сведи пальцы'
     }
     last = m.time
     return

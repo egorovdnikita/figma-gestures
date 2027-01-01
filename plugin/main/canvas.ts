@@ -215,7 +215,7 @@ export class Canvas {
       }
     this.map.parent = !!parentOf(this.pointed?.candidate ?? page.selection[0])
   }
-  select({ hands, time }: Frame, locked?: Point) {
+  select({ hands, time }: Frame, locked?: Point, extend = false) {
     this.sync()
     const h = hands[0],
       map = this.map!
@@ -226,11 +226,7 @@ export class Canvas {
     if (h.pose === 'point') {
       map.pointing = true
       this.pinched = false
-      if (this.lock !== String(h.id)) {
-        this.lock = String(h.id)
-        this.since = time
-      }
-      this.progress = Math.min(1, (time - this.since) / 200)
+      this.progress = 0
       map.pointer = locked ? { x: locked.x, y: locked.y } : toPage(map.bounds, h)
       const item = hit(this.entries!, map.pointer)
       this.hint = item?.ambiguous
@@ -246,10 +242,9 @@ export class Canvas {
           : 0
       map.candidate = candidate?.name
       map.candidateBox = candidate ? item?.box : undefined
-      this.pointed = this.progress === 1 ? { id: h.id, time, candidate } : undefined
+      this.pointed = { id: h.id, time, candidate }
       map.parent = !!parentOf(candidate ?? figma.currentPage.selection[0])
-      map.armed = !!this.pointed && !!candidate
-      if (this.pointed) this.progress = 0
+      map.armed = !!candidate
     } else {
       map.pointing = map.armed = false
       this.lock = ''
@@ -260,13 +255,17 @@ export class Canvas {
       }
       if (h.pose === 'pinch' && !this.pinched && p.candidate && eligible(p.candidate)) {
         this.pinched = true
+        if (extend) {
+          const selected = figma.currentPage.selection
+          if (selected.some((n) => n.id === p.candidate!.id)) return
+          if (selected.length && selected[0].parent?.id !== p.candidate.parent?.id) return 'differentParent'
+          figma.currentPage.selection = [...selected, p.candidate]
+          return 'added'
+        }
         figma.currentPage.selection = [p.candidate]
         this.hint = 'Объект выбран'
       }
     }
-  }
-  get candidate() {
-    return this.pointed?.candidate
   }
   get layers() {
     this.sync()

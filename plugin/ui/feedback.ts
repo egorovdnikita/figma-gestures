@@ -26,7 +26,7 @@ export function menuCue(p: Palette, hands: number): Prompt {
     if (hands !== 1) return ['point', 'Оставь одну руку в кадре', 'Тренировка не меняет файл']
     return (
       [
-        ['point', 'Укажи на квадрат', 'Задержи палец внутри рамки'],
+        ['point', 'Укажи на квадрат', 'Наведи кольцо на квадрат'],
         ['pinch', 'Захвати квадрат', 'Соедини два пальца'],
         ['open', 'Сдвинь и отпусти', 'Веди щипок, затем раскрой ладонь'],
         ['open', 'Получилось', 'Теперь попробуй на холсте'],
@@ -61,9 +61,9 @@ export function menuCue(p: Palette, hands: number): Prompt {
       const action = p.index < 35 ? 'Ввести «' + label + '»' : label
       return ['pinch', action, 'Сделай щипок, затем вытяни палец']
     }
-    return ['point', 'Укажи на клавишу', 'Задержи палец до заполнения']
+    return ['point', 'Укажи на клавишу', 'Вводи буквы щипком']
   }
   if (p.armed && p.index !== undefined)
     return ['pinch', p.labels?.[p.index] || titles[menus[p.menu][p.index]], 'Сделай щипок, чтобы выбрать']
-  return ['point', 'Выбери команду', 'Задержи палец на плитке']
+  return ['point', 'Выбери команду', 'Укажи на плитку и сделай щипок']
 }

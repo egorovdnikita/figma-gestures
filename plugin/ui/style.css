@@ -1285,7 +1285,6 @@ body.compact #choices .token span {
   overflow: hidden;
   padding: 0 6px;
 }
-body.compact #choices.armed .chosen::before,
 #modalFoot::before {
   content: '';
   position: absolute;
@@ -1297,13 +1296,6 @@ body.compact #choices.armed .chosen::before,
   transform-origin: left;
   transform: scaleX(var(--done, 0));
   transition: transform 60ms linear;
-}
-body.compact #choices.armed .chosen::before {
-  background: white;
-  left: 6px;
-  right: 6px;
-  bottom: 4px;
-  transform: scaleX(var(--dwell, 0));
 }
 #modalFoot {
   position: relative;
