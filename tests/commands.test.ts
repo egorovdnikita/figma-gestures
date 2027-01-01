@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Hand } from '../shared/types'
 import { host } from './host'
-import { letters, shapes } from '../shared/commands'
+import { keyTools, letters, shapes } from '../shared/commands'
 
 async function scene() {
   let time = 100000
@@ -197,6 +197,57 @@ test('Меню · масштаб, выбор соседнего слоя и от
   feed(15, hand('open'))
   assert.equal(undo, 1)
 })
+test('Клавиатура · удержание щипка не дублирует буквы, повторный захват сохраняет слово «кот»', async () => {
+  const { h, menu, choose, feed, hand, place, release, created } = await scene()
+  menu()
+  choose(shapes.indexOf('text'))
+  for (const letter of 'кот') {
+    choose(letters.ru.indexOf(letter), true)
+    feed(15, hand('pinch'))
+  }
+  assert.equal(h.state.palette?.content, 'кот')
+  choose(35 + keyTools.indexOf('Готово'), true)
+  place()
+  feed(4)
+  await release()
+  assert.equal(created.length, 0)
+  assert.equal(h.state.palette?.suspended, true)
+  feed(6, hand('pinch', 0.35, 0.4))
+  await release()
+  assert.equal(h.commits, 1)
+  assert.equal(created.length, 1)
+  assert.equal(h.page.selection[0], created[0])
+  assert.equal(created[0].characters, 'кот')
+  assert.equal(created[0].fontName.family, 'Inter')
+  assert.equal(created[0].fontName.style, 'Regular')
+  assert.equal(created[0].fontSize, 24)
+})
+
+test('Клавиатура · регистр, пробел, язык, цифры и исправление до размещения', async () => {
+  const { h, menu, choose, place, release, created } = await scene()
+  const key = (name: (typeof keyTools)[number]) => choose(35 + keyTools.indexOf(name), true)
+  menu()
+  choose(shapes.indexOf('text'))
+  key('Готово')
+  assert.equal(h.state.palette?.phase, 'type')
+  key('Аа')
+  for (const letter of 'кот') choose(letters.ru.indexOf(letter), true)
+  key('Пробел')
+  key('Язык')
+  choose(letters.en.indexOf('a'), true)
+  key('123')
+  choose(letters.num.indexOf('2'), true)
+  key('Стереть')
+  choose(letters.num.indexOf('3'), true)
+  assert.equal(h.state.palette?.content, 'КОТ A3')
+  key('Готово')
+  place()
+  assert.equal(h.commits, 0)
+  await release()
+  assert.equal(h.commits, 1)
+  assert.equal(created[0].characters, 'КОТ A3')
+})
+
 test('Меню · отложенная загрузка шрифта после потери фокуса не создаёт текст', async () => {
   const { h, menu, choose, place, release, created } = await scene()
   let done!: () => void
