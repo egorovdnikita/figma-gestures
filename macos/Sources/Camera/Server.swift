@@ -1,0 +1,177 @@
+import Foundation
+import Network
+
+final class Client {
+  let connection: NWConnection
+  var wire: Wire
+  var lastResponse = now()
+  var pending = 0
+  var streaming = false
+  var preview = false
+  var running = false
+  var ended = false
+  init(_ c: NWConnection, _ key: Data) {
+    connection = c
+    wire = Wire(key: key)
+  }
+}
+
+final class Server {
+  let queue: DispatchQueue
+  let listener: NWListener
+  let key: Data
+  let source: Source
+  private var clients = [ObjectIdentifier: Client]()
+  private var owner: Client?
+  private let timer: DispatchSourceTimer
+  var failure: (NWError) -> Void = { _ in }
+  var listening: (UInt16) -> Void = { _ in }
+  init(queue: DispatchQueue, key: Data, source: Source, port: UInt16 = 38471) throws {
+    self.key = key
+    self.source = source
+    self.queue = queue
+    let options = NWProtocolWebSocket.Options()
+    options.autoReplyPing = true
+    options.maximumMessageSize = 256
+    let tcp = NWProtocolTCP.Options()
+    tcp.noDelay = true
+    let params = NWParameters(tls: nil, tcp: tcp)
+    params.allowLocalEndpointReuse = port == 38471
+    params.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
+    params.requiredLocalEndpoint = .hostPort(
+      host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+    listener = try NWListener(using: params)
+    timer = DispatchSource.makeTimerSource(queue: queue)
+  }
+  func start() {
+    listener.stateUpdateHandler = { [weak self] state in
+      guard let self else { return }
+      switch state {
+      case .ready: self.listening(self.listener.port?.rawValue ?? 0)
+      case .failed(let error): self.failure(error)
+      default: break
+      }
+    }
+    listener.newConnectionHandler = { [weak self] in self?.accept($0) }
+    listener.start(queue: queue)
+    timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(30))
+    timer.setEventHandler { [weak self] in self?.tick() }
+    timer.resume()
+  }
+  func tick() {
+    for p in Array(clients.values) {
+      if now() - p.lastResponse >= (p.wire.authenticated ? 3.8 : 2.5) {
+        drop(p)
+      } else if p === owner {
+        status(p, .probe)
+      }
+    }
+  }
+  private func accept(_ c: NWConnection) {
+    guard clients.count < 8 else { return c.cancel() }
+    let p = Client(c, key)
+    clients[ObjectIdentifier(p)] = p
+    c.stateUpdateHandler = { [weak self, weak p] state in
+      guard let self, let p, !p.ended else { return }
+      switch state {
+      case .ready:
+        self.write(p, p.wire.challenge, text: true)
+        self.read(p)
+      case .failed, .cancelled: self.drop(p)
+      default: break
+      }
+    }
+    c.start(queue: queue)
+  }
+  private func drop(_ p: Client) {
+    if p.ended { return }
+    p.ended = true
+    if owner === p {
+      owner = nil
+      source.stop()
+    }
+    clients.removeValue(forKey: ObjectIdentifier(p))
+    p.connection.cancel()
+  }
+  private func read(_ p: Client) {
+    p.connection.receiveMessage { [weak self, weak p] data, context, complete, error in
+      guard let self, let p, !p.ended else { return }
+      guard error == nil, complete, let data,
+        let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
+          as? NWProtocolWebSocket.Metadata
+      else { return self.drop(p) }
+      do {
+        if !p.wire.authenticated {
+          guard meta.opcode == .text else { throw WireError.invalid }
+          try p.wire.accept(data)
+          if self.owner != nil {
+            self.status(p, .occupied, final: true)
+            return
+          }
+          self.owner = p
+          p.lastResponse = now()
+          self.status(p, .online)
+        } else {
+          guard p === self.owner, meta.opcode == .binary else { throw WireError.invalid }
+          try self.command(p, try p.wire.open(data))
+        }
+        if !p.ended { self.read(p) }
+      } catch { self.drop(p) }
+    }
+  }
+  private func write(_ p: Client, _ bytes: Data, text: Bool = false, final: Bool = false) {
+    guard !p.ended, p.pending < 6 else { return drop(p) }
+    let meta = NWProtocolWebSocket.Metadata(opcode: text ? .text : .binary)
+    let context = NWConnection.ContentContext(identifier: "gc", metadata: [meta])
+    do {
+      let data = text ? bytes : try p.wire.seal(bytes)
+      p.pending += 1
+      p.connection.send(
+        content: data, contentContext: context, isComplete: true,
+        completion: .contentProcessed { [weak self, weak p] error in
+          guard let p else { return }
+          p.pending -= 1
+          if error != nil || final { self?.drop(p) }
+        })
+    } catch { drop(p) }
+  }
+  private func status(_ p: Client, _ s: Status, final: Bool = false) {
+    write(p, Data(s.rawValue.utf8), final: final)
+  }
+  private func command(_ p: Client, _ command: Command) throws {
+    switch command {
+    case .pong: p.lastResponse = now()
+    case .stop:
+      source.stop()
+      p.streaming = false
+      p.preview = false
+      p.running = false
+      status(p, .stopped)
+    case .show, .hide:
+      guard p.streaming else { throw WireError.invalid }
+      p.preview = command == .show
+      source.show(p.preview)
+    case .start:
+      guard !p.streaming else { throw WireError.invalid }
+      p.streaming = true
+      source.start(
+        event: { [weak self, weak p] s in
+          guard let self, let p, p === self.owner, p.streaming else { return }
+          if s == .running { p.running = true }
+          if s == .denied || s == .busy || s == .missing {
+            self.source.stop()
+            p.streaming = false
+            p.running = false
+            p.preview = false
+          }
+          self.status(p, s)
+        },
+        frame: { [weak self, weak p] observation in
+          guard let self, let p, p === self.owner, p.running, p.pending < 2 else { return }
+          var current = observation
+          if !p.preview { current.jpeg = nil }
+          if let data = try? JSONEncoder().encode(current) { self.write(p, data) }
+        })
+    }
+  }
+}

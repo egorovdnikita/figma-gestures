@@ -528,3 +528,58 @@ export async function apply(s: Snapshot, change: Change, stillValid: () => boole
     throw error
   }
 }
+
+// Только явный режим перемещения пишет в документ по ходу жеста.
+// Начало неизменно, а следующую запись сверяем с последней позицией Figma.
+export function liveMove(initial: Snapshot) {
+  const node = figma.currentPage.selection[0]
+  if (initial.mode !== 'move' || !node || !editable(node)) throw Error(CHANGED)
+  verify(initial, node)
+  let expected = initial
+  const start = initial.target.box
+  const setPosition = (box: Box) => {
+    if (!Number.isFinite(box.x) || !Number.isFinite(box.y)) throw Error(CHANGED)
+    if (same([node.x, node.y], [box.x, box.y])) return
+    const before = [node.x, node.y]
+    try {
+      if (!same([node.x], [box.x])) node.x = box.x
+      if (!same([node.y], [box.y])) node.y = box.y
+      if (!same([node.x, node.y], [box.x, box.y])) throw Error(MISMATCH)
+      expected = snapshot('move', 'all', initial.tx, node)
+    } catch (error) {
+      try {
+        node.x = before[0]
+        node.y = before[1]
+      } catch {}
+      if (!same([node.x, node.y], before)) throw fatal(['положение'])
+      throw error
+    }
+  }
+  return {
+    current: () => isCurrent(expected),
+    update(box: Box) {
+      verify(expected, node)
+      setPosition(box)
+    },
+    finish() {
+      verify(expected, node)
+      const changed = !same([node.x, node.y], [start.x, start.y])
+      if (changed) figma.commitUndo()
+      return changed
+    },
+    cancel() {
+      // Даже после смены выделения обращаемся только к исходному слою.
+      // Не перезаписываем стороннюю правку, блокировку или новую привязку.
+      if (
+        node.removed ||
+        figma.currentPage.id !== initial.page ||
+        node.parent?.id !== initial.parent ||
+        !eligible(node) ||
+        checkOperation(node, 'move', 'all') ||
+        snapshot('move', 'all', initial.tx, node).signature !== expected.signature
+      )
+        return
+      setPosition(start)
+    },
+  }
+}

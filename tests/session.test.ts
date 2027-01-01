@@ -365,12 +365,13 @@ test('Выбор вложенного Cover → «Переместить Card» 
   assert.equal(h.page.selection[0], h.card)
   hold(5, 'pinch')
   hold(5, 'pinch', { x: 0.55, y: 0.46 })
-  hold(6, 'point')
-  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY +30 px')
+  assert.deepEqual([h.card.x, h.card.y], [50, 30])
   assert.equal(h.commits, 0)
-  assert.ok(h.state.tx)
-  h.send({ type: 'apply', tx: h.state.tx! })
-  await new Promise(setImmediate)
+  h.events.nodechange()
+  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY +30 px')
+  hold(6, 'point')
+  assert.equal(h.state.tx, undefined)
+  assert.equal(h.state.preview, undefined)
   assert.equal(h.commits, 1)
   assert.deepEqual([h.card.x, h.card.y, cover.x, cover.y], [50, 30, 12, 8])
 })
@@ -404,38 +405,64 @@ test('Нельзя переключить цель по прошлой кноп�
   assert.equal(h.commits, 0)
 })
 
-test('Открытая ладонь при отпускании щипка не стирает сдвиг. Для отмены её показывают заново', async () => {
+test('Отпускание завершает один перенос без кнопки. Ладонь и кулак не повторяют его', async () => {
   const { h, hold } = await setup()
   h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
   hold(5, 'pinch')
-  hold(5, 'pinch', { x: 0.55 })
-  hold(22, 'open')
-  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY 0 px')
-  assert.ok(h.state.tx)
-  hold(5, 'point')
-  hold(14, 'open')
-  assert.equal(h.state.preview, undefined)
+  for (let i = 1; i <= 8; i++) {
+    hold(2, 'pinch', { x: 0.5 + i / 100 })
+    h.events.nodechange()
+    assert.equal(h.card.x, i * 10)
+  }
   assert.equal(h.commits, 0)
+  hold(22, 'open')
+  hold(20, 'fist')
+  assert.equal(h.card.x, 80)
+  assert.equal(h.commits, 1)
+  assert.equal(h.state.tx, undefined)
+  assert.equal(h.state.preview, undefined)
 })
 
-test('Переход щипка в кулак сохраняет сдвиг. Повторный щипок позволяет довести слой', async () => {
-  const { h, hold } = await setup()
-  h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
-  hold(5, 'pinch')
-  hold(4, 'pinch', { x: 0.56 })
-  hold(20, 'fist')
-  assert.equal(h.state.preview?.value, 'ΔX +60 · ΔY 0 px')
-  const old = h.state.tx
-  assert.ok(old)
-  hold(2, 'pinch', { x: 0.3 })
-  assert.equal(h.state.tx, undefined)
-  h.send({ type: 'apply', tx: old })
-  hold(3, 'pinch', { x: 0.3 })
-  hold(4, 'pinch', { x: 0.32 })
-  hold(6, 'point')
-  assert.equal(h.state.preview?.value, 'ΔX +65 · ΔY 0 px')
-  assert.notEqual(h.state.tx, old)
-  assert.equal(h.commits, 0)
+test('При отмене, паузе, смене цели и разрыве восстанавливается только исходный слой', async () => {
+  for (const action of [
+    'cancel',
+    'pause',
+    'disconnect',
+    'selection',
+    'lost',
+    'zoom',
+    'lock',
+    'outside',
+    'mode',
+  ] as const) {
+    const { h, hold, next } = await setup()
+    h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+    hold(5, 'pinch')
+    hold(4, 'pinch', { x: 0.55 })
+    assert.equal(h.card.x, 50)
+    if (action === 'lost') {
+      for (let i = 0; i < 12; i++) {
+        next()
+        h.events.timer()
+      }
+    } else if (action === 'zoom') {
+      h.figma.viewport.zoom = 2
+      h.events.timer()
+    } else if (action === 'selection') {
+      h.page.selection = []
+      h.events.selectionchange()
+    } else if (action === 'outside') {
+      h.card.x = 27
+      h.events.nodechange()
+    } else if (action === 'lock') {
+      h.card.locked = true
+      h.events.nodechange()
+    } else if (action === 'mode') h.send({ type: 'mode', mode: 'gap', axis: 'all', step: 4 })
+    else h.send({ type: action })
+    assert.equal(h.card.x, action === 'outside' ? 27 : action === 'lock' ? 50 : 0, action)
+    assert.equal(h.state.preview, undefined)
+    assert.equal(h.commits, 0)
+  }
 })
 
 test('Краткая смена позы и дрожание пальцев не фиксируют ложный сдвиг', async () => {
@@ -489,26 +516,69 @@ test('На паузе кнопка выбирает родителя и вклю
   assert.equal(h.commits, 0)
 })
 
-test('После потери руки для доводки нужен непрерывный щипок 0,2 с. Ещё один пропуск сохраняет точность', async () => {
+test('Повторный щипок даёт поправку в 1 px. Короткая потеря руки не вызывает скачок', async () => {
   const { h, hold, next } = await setup()
   h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
   hold(5, 'pinch')
   hold(4, 'pinch', { x: 0.55 })
   hold(5, 'point')
-  assert.ok(h.state.tx)
-  next()
-  hold(4, 'point')
-  hold(1, 'pinch', { x: 0.3 })
-  hold(4, 'pinch', { x: 0.38 })
-  assert.equal(h.state.preview?.value, 'ΔX +50 · ΔY 0 px')
-  assert.equal(h.state.tx, undefined)
+  assert.equal(h.commits, 1)
+  hold(5, 'pinch', { x: 0.38 })
   hold(3, 'pinch', { x: 0.384 })
-  assert.equal(h.state.preview?.value, 'ΔX +51 · ΔY 0 px')
+  assert.equal(h.card.x, 51)
   next()
   hold(5, 'pinch', { x: 0.47 })
+  assert.equal(h.card.x, 51)
   hold(3, 'pinch', { x: 0.49 })
   hold(6, 'open')
-  assert.equal(h.state.preview?.value, 'ΔX +56 · ΔY 0 px')
-  assert.ok(h.state.tx)
+  assert.equal(h.card.x, 56)
+  assert.equal(h.commits, 2)
+  assert.equal(h.state.tx, undefined)
+})
+
+test('Обзор остаётся активным без рук больше минуты и сбрасывает захват при скрытии панели', async () => {
+  const { h, next, hold, advance } = await setup()
+  h.page.selection = []
+  h.send({ type: 'mode', mode: 'browse', axis: 'all', step: 1 })
+  hold(10, 'open')
+  h.send({ type: 'hidden' })
+  assert.equal(h.state.tracking, false)
+  assert.equal(h.state.frameTime, undefined)
+  advance(250)
+  for (let i = 0; i < 1400; i++) {
+    next()
+    if (i % 20 === 0) {
+      h.send({ type: 'tick' })
+      h.events.timer()
+      h.events.selectionchange()
+    }
+    assert.equal(h.state.active, true)
+  }
   assert.equal(h.commits, 0)
+  h.send({ type: 'disconnect' })
+  assert.equal(h.state.active, false)
+})
+
+test('На паузе доступен замер без жестов. Скрытие и потеря фокуса при перемещении отменяют правку', async () => {
+  for (const type of ['blur', 'hidden'] as const) {
+    const { h, next, hold } = await setup()
+    h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+    hold(9, 'pinch')
+    hold(6, 'pinch', { x: 0.57 })
+    assert.notEqual(h.card.x, 0)
+    h.send({ type })
+    assert.equal(h.card.x, 0)
+    assert.match(h.state.notice!, /Нажми «Начать»/)
+    next()
+    const stamp = h.state.frameTime
+    assert.ok(stamp)
+    hold(15, 'pinch')
+    assert.equal(h.state.frameTime, stamp)
+    assert.equal(h.state.active, false)
+    assert.equal(h.state.tracking, false)
+    assert.equal(h.commits, 0)
+    h.send({ type: 'disconnect' })
+    next()
+    assert.equal(h.state.frameTime, undefined)
+  }
 })

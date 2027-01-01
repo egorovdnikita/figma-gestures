@@ -1,24 +1,58 @@
-import { PLUGIN_WS_URL, encode, receiver } from '../../shared/protocol'
-import type { Command, FromPlugin, State } from '../../shared/types'
+import { authenticate, unbase64, type Control, type Sample } from '../../shared/camera'
+import { PLUGIN_WS_URL, receiver, encode } from '../../shared/protocol'
+import type { Command, State } from '../../shared/types'
 
+declare const __INSTALLATION__: string
 let outbound = 0
 export function send(command: Command) {
   parent.postMessage({ pluginMessage: encode(++outbound, command) }, '*')
 }
-
+export type Issue =
+  'offline' | 'lost' | 'busy' | 'missing' | 'denied' | 'version' | 'occupied' | 'trust' | 'main' | 'stalled' | 'invalid' | 'delayed'
 export type Session = {
-  stage: 'offline' | 'connecting' | 'code' | 'paired' | 'ready'
-  code?: string
-  error?: string
+  stage: 'connecting' | 'standby' | 'request' | 'permission' | 'calibration' | 'ready' | 'offline'
+  error?: Issue
 }
-
-export function connection(onSession: (session: Session) => void, onState: (state: State) => void) {
+export function connection(
+  onSession: (s: Session) => void,
+  onState: (s: State) => void,
+  onSample: (s: Sample) => void,
+  key = unbase64(__INSTALLATION__),
+) {
   const fromMain = receiver('ui')
-  let lastState = 0
-  let report: ((time: number) => void) | undefined
+  let stage: Session['stage'] = 'connecting',
+    socket: WebSocket | undefined,
+    codec: ReturnType<typeof authenticate> | undefined
+  let lastMain = 0,
+    lastProbe = 0,
+    lastFrame = 0,
+    lastStamp = 0,
+    live = false,
+    visible = false
+  let awaitingMain = false
+  const update = (next: Session['stage'], error?: Issue) => {
+    stage = next
+    onSession({ stage, error })
+  }
+  function write(cmd: Control) {
+    if (!codec || socket?.readyState !== WebSocket.OPEN) throw Error('closed')
+    socket.send(codec.seal(cmd) as Uint8Array<ArrayBuffer>)
+  }
+  function drop(error?: Issue) {
+    const old = socket
+    if (old && live && old.readyState === WebSocket.OPEN)
+      try {
+        write('stop')
+      } catch {}
+    socket = codec = undefined
+    visible = live = awaitingMain = false
+    lastFrame = lastStamp = 0
+    old?.close()
+    send({ type: 'disconnect' })
+    update('offline', error)
+  }
+  const fail = (error: Issue) => drop(error)
   window.addEventListener('message', (event) => {
-    // Desktop может пересылать сообщения через промежуточный iframe.
-    // От редактора принимаем только последовательность валидных состояний.
     if (
       event.source !== parent &&
       event.source !== null &&
@@ -26,118 +60,130 @@ export function connection(onSession: (session: Session) => void, onState: (stat
       event.origin !== 'https://www.figma.com'
     )
       return
-    const state = fromMain(event.data?.pluginMessage)
-    if (state) {
-      lastState = Date.now()
-      onState(state)
-      if (state.active && state.frameTime) report?.(state.frameTime)
-    }
-  })
-
-  let socket: WebSocket | undefined
-  let heartbeat = 0
-
-  function disconnect(error?: string, status?: number) {
-    clearInterval(heartbeat)
-    report = undefined
-    const old = socket
-    socket = undefined
-    if (old?.readyState === WebSocket.OPEN && status) old.close(status)
-    else old?.close()
-    send({ type: 'disconnect' })
-    onSession({ stage: 'offline', error })
-  }
-
-  function connect() {
-    if (socket) return
-    const offline = 'Запусти npm start в папке проекта и повтори подключение.'
-    onSession({ stage: 'connecting' })
-    let current: WebSocket
-    try {
-      current = new WebSocket(PLUGIN_WS_URL)
-    } catch {
-      disconnect(offline)
-      return
-    }
-    socket = current
-    let seq = 0
-    let lastPong = Date.now()
-    let lastProbe = -Infinity
-    let paired = false
-    const fromBridge = receiver('plugin')
-    const write = (body: FromPlugin) => current.send(encode(++seq, body))
-    // В фоне Desktop может редко запускать setInterval. Каждый запрос моста
-    // дополнительно проверяет, что основной код Figma по-прежнему отвечает.
-    function check(probe = false) {
-      if (current !== socket || current.readyState !== WebSocket.OPEN) return
-      const now = Date.now()
-      if (paired && now - lastPong >= 4000)
-        return disconnect('Нет ответа от сервиса. Подключись заново.', 4002)
-      if (paired && now - lastState >= 4000) return disconnect('Figma не отвечает. Перезапусти плагин.', 4001)
-      if (probe) lastProbe = now
-      else if (now - lastProbe < 1000) return
-      if (now - lastState >= 900) send({ type: 'tick' })
-      write({ type: 'ping' })
-    }
-    let rendered = 0
-    report = (time) => {
-      const end = Date.now()
-      if (
-        !paired ||
-        current !== socket ||
-        current.readyState !== WebSocket.OPEN ||
-        time <= rendered ||
-        end < time ||
-        end - time > 1000
-      )
-        return
-      rendered = time
-      write({ type: 'rendered', time, end })
-    }
-    current.onopen = () => {
-      if (current !== socket) return
-      lastState = lastPong = Date.now()
-      send({ type: 'connect' })
-      write({ type: 'connect' })
-      heartbeat = window.setInterval(check, 1000)
-    }
-    current.onmessage = (event) => {
-      if (current !== socket) return
-      const message = fromBridge(event.data)
-      if (!message) return disconnect('Ошибка обмена. Подключись заново.')
-      switch (message.type) {
-        case 'probe':
-          if (!paired) return disconnect('Нарушен порядок событий. Подключись заново.')
-          check(true)
-          break
-        case 'pong':
-          lastPong = Date.now()
-          break
-        case 'code':
-          onSession({ stage: 'code', code: message.code })
-          break
-        case 'paired':
-        case 'ready':
-          if (message.type === 'paired') {
-            paired = true
-            lastState = lastPong = Date.now()
-          }
-          onSession({ stage: message.type })
-          send({ type: message.type })
-          break
-        case 'frame':
-          send(message)
-          break
-        case 'error':
-          disconnect(message.message)
-          break
+    const s = fromMain(event.data?.pluginMessage)
+    if (!s) return
+    lastMain = performance.now()
+    if (awaitingMain && live) {
+      awaitingMain = false
+      try {
+        write('pong')
+      } catch {
+        return fail('lost')
       }
     }
-    current.onclose = () => {
-      if (socket === current) disconnect(seq ? 'Связь прервалась. Подключись заново.' : offline)
+    onState(s)
+  })
+  function check() {
+    if (!socket) return
+    const now = performance.now()
+    if (now - lastProbe > 3800) return fail(live ? 'delayed' : 'offline')
+    if (live && now - lastMain > 3600) return fail('main')
+    if ((stage === 'calibration' || stage === 'ready') && now - lastFrame > 3300) return fail('stalled')
+  }
+  window.setInterval(check, 400)
+  function connect(enable = false) {
+    if (socket) return
+    update('connecting')
+    lastProbe = lastMain = performance.now()
+    let c: WebSocket
+    try {
+      c = new WebSocket(PLUGIN_WS_URL)
+    } catch {
+      return fail('offline')
+    }
+    socket = c
+    c.binaryType = 'arraybuffer'
+    c.onclose = () => {
+      if (socket === c) fail(live ? 'lost' : codec ? 'trust' : 'offline')
+    }
+    c.onmessage = (event) => {
+      if (socket !== c) return
+      try {
+        if (!codec) {
+          if (typeof event.data !== 'string' || !event.data.startsWith('gc2.')) return fail('version')
+          codec = authenticate(key, event.data)
+          c.send(codec.proof)
+          return
+        }
+        if (!(event.data instanceof ArrayBuffer)) return fail('version')
+        const m = codec.open(event.data)
+        if (!live) {
+          if (m === 'occupied') return fail('occupied')
+          if (m !== 'online') return fail('trust')
+          lastProbe = lastMain = performance.now()
+          live = true
+          send({ type: 'connect' })
+          update('standby')
+          if (enable) start()
+          return
+        }
+        if (m === 'probe') {
+          check()
+          if (!live) return
+          lastProbe = performance.now()
+          awaitingMain = true
+          send({ type: 'tick' })
+          return
+        }
+        if (m === 'busy' || m === 'missing' || m === 'denied') return fail(m)
+        if (m === 'permission' && stage === 'request') return update('permission')
+        if (m === 'running' && (stage === 'request' || stage === 'permission')) {
+          lastFrame = performance.now()
+          send({ type: 'paired' })
+          update('calibration')
+          return
+        }
+        if (typeof m === 'string' || (stage !== 'calibration' && stage !== 'ready')) return fail('version')
+        const age = Date.now() - m.time
+        if (m.time <= lastStamp || age > 200 || age < -50) return
+        lastStamp = m.time
+        lastFrame = performance.now()
+        if (!visible) delete m.jpeg
+        onSample(m)
+      } catch {
+        return fail(live ? 'invalid' : 'trust')
+      }
     }
   }
-
-  window.addEventListener('pagehide', () => disconnect())
-  return { connect, disconnect }
+  function start() {
+    if (!live) {
+      connect(true)
+      return
+    }
+    if (stage !== 'standby') return
+    update('request')
+    try {
+      write('start')
+    } catch {
+      fail('lost')
+    }
+  }
+  function show(value: boolean) {
+    if (!live || visible === value || !['calibration', 'ready'].includes(stage)) return
+    visible = value
+    try {
+      write(value ? 'show' : 'hide')
+    } catch {
+      fail('lost')
+    }
+  }
+  function calibrated() {
+    if (stage !== 'calibration') return
+    show(false)
+    if (!live) return
+    send({ type: 'ready' })
+    update('ready')
+  }
+  function restart() {
+    if (stage !== 'ready') return
+    send({ type: 'connect' })
+    send({ type: 'paired' })
+    update('calibration')
+  }
+  function disconnect() {
+    drop()
+    connect()
+  }
+  window.addEventListener('pagehide', () => drop())
+  return { start, connect, disconnect, show, calibrated, restart, check }
 }

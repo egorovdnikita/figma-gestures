@@ -62,10 +62,10 @@ export function drawExamples() {
       c.strokeStyle = colors.blue
       c.lineWidth = 1.5
       c.beginPath()
-      c.arc(34, 27, 4, 0, Math.PI * 2)
+      c.arc(44, 27, 4, 0, Math.PI * 2)
       c.stroke()
       c.beginPath()
-      c.moveTo(38, 27)
+      c.moveTo(48, 27)
       c.lineTo(82, 27)
       c.moveTo(76, 21)
       c.lineTo(82, 27)

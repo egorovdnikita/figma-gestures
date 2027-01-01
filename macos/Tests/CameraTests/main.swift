@@ -1,0 +1,109 @@
+import CryptoKit
+import Foundation
+import Network
+
+func check(_ ok: Bool, _ name: String) {
+  if !ok { fatalError("Ошибка проверки: " + name) }
+}
+func tests() throws {
+  let root = randomBytes()
+  var wire = Wire(key: root)
+  let hello = wire.challenge
+  do {
+    try wire.accept(hello)
+    fatalError()
+  } catch {}
+  check(!wire.authenticated, "нет доступа до проверки")
+  let client = randomBytes().base64EncodedString()
+  let challenge = String(decoding: hello.dropFirst(4), as: UTF8.self)
+  func derive(_ label: String) -> Data {
+    Data(
+      HMAC<SHA256>.authenticationCode(
+        for: Data("gc2|\(label)|\(challenge)|\(client)".utf8), using: SymmetricKey(data: root)))
+  }
+  let proof = Data("gc2.\(client).\(derive("proof").base64EncodedString())".utf8)
+  try wire.accept(proof)
+  var other = Wire(key: root)
+  do {
+    try other.accept(proof)
+    fatalError()
+  } catch {}
+  let box = try ChaChaPoly.seal(
+    Data("start".utf8), using: SymmetricKey(data: derive("panel")), nonce: Wire.number(1))
+  let command = box.ciphertext + box.tag
+  check(try wire.open(command) == .start, "запрос камеры")
+  do {
+    _ = try wire.open(command)
+    fatalError()
+  } catch {}
+  do {
+    _ = try wire.open(try wire.seal(Data("start".utf8)))
+    fatalError()
+  } catch {}
+  check(
+    Adapter.order.count == 21 && Set(Adapter.order).count == 21 && Adapter.order[4] == .thumbTip
+      && Adapter.order[8] == .indexTip && Adapter.order[12] == .middleTip
+      && Adapter.order[16] == .ringTip && Adapter.order[20] == .littleTip, "суставы")
+  check(randomBytes() != root, "разные сеансы")
+  print("Swift · проверки протокола и Vision прошли")
+}
+final class Mock: Source {
+  let queue: DispatchQueue
+  var timer: DispatchSourceTimer?
+  var preview = false
+  init(_ queue: DispatchQueue) { self.queue = queue }
+  func start(event: @escaping (Status) -> Void, frame: @escaping (Observation) -> Void) {
+    event(.running)
+    print("started")
+    fflush(stdout)
+    let source = DispatchSource.makeTimerSource(queue: queue)
+    timer = source
+    source.schedule(deadline: .now() + 0.04, repeating: 1 / 30.0)
+    var last = 0.0
+    source.setEventHandler {
+      let t = now()
+      let image = self.preview && t - last >= 1.0 / 12
+      if image { last = t }
+      let points: [[Double]] = (0..<21).map { (i: Int) -> [Double] in
+        let x = Double(i % 5) * 0.03
+        let y = Double(i / 5) * 0.05
+        return [0.45 + x, 0.7 - y, 0.95]
+      }
+      frame(
+        Observation(
+          time: unixMilliseconds(), width: 1280, height: 720,
+          hands: [Pose(side: "Left", joints: points)],
+          jpeg: image ? Data([255, 216, 255]) + Data(count: 12000) : nil))
+    }
+    source.resume()
+  }
+  func stop() {
+    if timer != nil {
+      print("stopped")
+      fflush(stdout)
+    }
+    timer?.cancel()
+    timer = nil
+    preview = false
+  }
+  func show(_ visible: Bool) { preview = visible }
+}
+if CommandLine.arguments.count == 1 {
+  try tests()
+  exit(0)
+}
+let queue = DispatchQueue(label: "fixture")
+let key = FileHandle.standardInput.readData(ofLength: 32)
+guard key.count == 32, let port = UInt16(CommandLine.arguments[1]) else { exit(3) }
+let server = try Server(queue: queue, key: key, source: Mock(queue), port: port)
+server.listening = {
+  print("port \($0)")
+  fflush(stdout)
+}
+server.failure = { _ in
+  print("busy")
+  fflush(stdout)
+  exit(2)
+}
+server.start()
+dispatchMain()

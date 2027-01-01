@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import { build } from 'esbuild'
+import { runInNewContext } from 'node:vm'
+import { receiver, encode, PLUGIN_WS_URL } from '../shared/protocol'
+import type { State } from '../shared/types'
+import type { Sample } from '../shared/camera'
+import type { Session } from '../plugin/ui/connection'
+const bundle = build({
+  entryPoints: ['plugin/ui/connection.ts'],
+  bundle: true,
+  write: false,
+  format: 'iife',
+  globalName: 'panel',
+})
+async function setup() {
+  let now = 10000,
+    seq = 0
+  const main = receiver('main')
+  const events: string[] = [],
+    commands: string[] = [],
+    sessions: Session[] = [],
+    samples: Sample[] = []
+  let data: Socket
+  const key = randomBytes(32)
+  function iv(n: number) {
+    const nonce = Buffer.alloc(12)
+    nonce.writeUInt32BE(n, 8)
+    return nonce
+  }
+  class Socket {
+    static OPEN = 1
+    readyState = 1
+    hello = randomBytes(32).toString('base64')
+    tx = 0
+    rx = 0
+    nonce = ''
+    onmessage!: (m: { data: any }) => void
+    onclose!: () => void
+    constructor(url: string) {
+      assert.equal(url, PLUGIN_WS_URL)
+      data = this
+    }
+    derive(label: string) {
+      return createHmac('sha256', key)
+        .update('gc2|' + label + '|' + this.hello + '|' + this.nonce)
+        .digest()
+    }
+    send(packet: string | Uint8Array) {
+      if (typeof packet === 'string') {
+        const [version, nonce, proof] = packet.split('.')
+        this.nonce = nonce
+        assert.equal(version, 'gc2')
+        assert.equal(proof, this.derive('proof').toString('base64'))
+      } else {
+        const bytes = Buffer.from(packet)
+        const d = createDecipheriv('chacha20-poly1305', this.derive('panel'), iv(++this.rx), {
+          authTagLength: 16,
+        })
+        d.setAuthTag(bytes.subarray(-16))
+        commands.push(Buffer.concat([d.update(bytes.subarray(0, -16)), d.final()]).toString())
+      }
+    }
+    emit(value: string | object) {
+      const c = createCipheriv('chacha20-poly1305', this.derive('camera'), iv(++this.tx), {
+        authTagLength: 16,
+      })
+      const b = Buffer.concat([
+        c.update(typeof value === 'string' ? value : JSON.stringify(value)),
+        c.final(),
+        c.getAuthTag(),
+      ])
+      this.onmessage({ data: Uint8Array.from(b).buffer })
+    }
+    authenticate() {
+      this.onmessage({ data: 'gc2.' + this.hello })
+      this.emit('online')
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+  const callbacks: Record<string, Function> = {}
+  const window = {
+    setInterval: (cb: Function) => (callbacks.interval = cb),
+    addEventListener: (s: string, cb: Function) => (callbacks[s] = cb),
+  }
+  const parent = {
+    postMessage: ({ pluginMessage }: any) => {
+      const v = main(pluginMessage)
+      assert.ok(v)
+      events.push(v.type)
+    },
+  }
+  const ctx = {
+    crypto,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    Uint32Array,
+    DataView,
+    ArrayBuffer,
+    atob,
+    btoa,
+    performance: { now: () => now },
+    Date: { now: () => now },
+    parent,
+    window,
+    WebSocket: Socket,
+  }
+  const api = runInNewContext((await bundle).outputFiles[0].text + ';panel', ctx)
+  const link = api.connection(
+    (s: Session) => sessions.push(s),
+    () => {},
+    (s: Sample) => samples.push(s),
+    key,
+  )
+  const update = () => {
+    const s: State = {
+      type: 'state',
+      mode: 'move',
+      axis: 'all',
+      step: 1,
+      target: { name: 'Never send me', type: 'FRAME' },
+      hint: '',
+      progress: 0,
+      active: false,
+      tracking: false,
+      ready: false,
+    }
+    callbacks.message({ source: null, data: { pluginMessage: encode(++seq, s) } })
+  }
+  link.connect()
+  return {
+    link,
+    callbacks,
+    get socket() {
+      return data
+    },
+    events,
+    commands,
+    get session() {
+      return sessions.at(-1)!
+    },
+    samples,
+    update,
+    advance: (ms: number) => {
+      now += ms
+    },
+  }
+}
+test('Figma проверяет помощника без включения. Калибровка, скрытие, перезапуск и закрытие', async () => {
+  const h = await setup()
+  h.socket.authenticate()
+  assert.equal(h.session.stage, 'standby')
+  assert.deepEqual(h.commands, [])
+  h.link.start()
+  h.socket.emit('permission')
+  h.socket.emit('running')
+  h.link.show(true)
+  h.link.show(true)
+  assert.equal(h.session.stage, 'calibration')
+  h.link.calibrated()
+  h.link.show(true)
+  h.link.show(false)
+  h.link.restart()
+  h.link.show(true)
+  h.link.calibrated()
+  h.callbacks.pagehide()
+  assert.deepEqual(h.commands, ['start', 'show', 'hide', 'show', 'hide', 'show', 'hide', 'stop'])
+  assert.deepEqual(h.events, ['connect', 'paired', 'ready', 'connect', 'paired', 'ready', 'disconnect'])
+})
+test('Отмена системного запроса игнорирует запоздалый ответ. Новое соединение ждёт явного старта', async () => {
+  const h = await setup(),
+    old = h.socket
+  old.authenticate()
+  h.link.start()
+  old.emit('permission')
+  h.link.disconnect()
+  old.emit('running')
+  h.socket.authenticate()
+  assert.equal(h.session.stage, 'standby')
+  assert.deepEqual(h.commands, ['start', 'stop'])
+  assert.equal(h.events.includes('ready'), false)
+})
+test('Контрольные ответы зависят от основного кода. Потеря UI или помощника очищает сеанс', async () => {
+  const h = await setup()
+  h.socket.authenticate()
+  h.link.start()
+  h.socket.emit('probe')
+  assert.deepEqual(h.commands, ['start'])
+  h.update()
+  assert.deepEqual(h.commands, ['start', 'pong'])
+  for (let n = 0; n < 4; n++) {
+    h.advance(1000)
+    h.socket.emit('probe')
+  }
+  assert.equal(h.session.error, 'main')
+  assert.equal(h.events.at(-1), 'disconnect')
+  const b = await setup()
+  b.socket.authenticate()
+  b.advance(3900)
+  b.update()
+  b.link.check()
+  assert.equal(b.session.error, 'delayed')
+})
+test('Задержанные и повторные кадры игнорируются, скрытые изображения не попадают в DOM', async () => {
+  const h = await setup()
+  h.socket.authenticate()
+  h.link.start()
+  h.socket.emit('running')
+  const sample = { width: 1280, height: 720, hands: [], jpeg: '/9j/AA==' }
+  for (const time of [9700, 10060, 10000, 10000, 9999]) h.socket.emit({ ...sample, time })
+  assert.equal(h.samples.length, 1)
+  assert.equal(h.samples[0].jpeg, undefined)
+  h.link.show(true)
+  h.advance(40)
+  h.socket.emit({ ...sample, time: 10040 })
+  assert.ok(h.samples[1].jpeg)
+  h.socket.onclose()
+  assert.equal(h.session.error, 'lost')
+})
+for (const error of ['busy', 'denied', 'missing'] as const)
+  test('Ошибка камеры · ' + error, async () => {
+    const h = await setup()
+    h.socket.authenticate()
+    h.link.start()
+    h.socket.emit(error)
+    assert.equal(h.session.error, error)
+    assert.equal(h.events.at(-1), 'disconnect')
+  })
+test('Неизвестная версия не получает данные установки', async () => {
+  const h = await setup()
+  h.socket.onmessage({ data: 'gc1.bad' })
+  assert.equal(h.session.error, 'version')
+  assert.equal(h.socket.nonce, '')
+})
+
+test('Пропуск камеры отличается от молчания помощника. Перед повтором сбрасывается управление', async () => {
+  for (const error of ['stalled', 'delayed', 'invalid'] as const) {
+    const h = await setup()
+    h.socket.authenticate()
+    h.link.start()
+    h.socket.emit('running')
+    h.link.calibrated()
+    if (error === 'invalid') h.socket.emit({ time: 10000, hands: [] })
+    else {
+      h.advance(error === 'stalled' ? 3400 : 3900)
+      h.link.check()
+    }
+    assert.equal(h.session.error, error)
+    assert.equal(h.events.at(-1), 'disconnect')
+    assert.equal(h.commands.at(-1), 'stop')
+  }
+})

@@ -59,15 +59,28 @@
       </section>
 
       <section id="pair" class="stack">
-        <div class="row">
-          <strong id="pairTitle">Подключение камеры</strong>
-          <span id="time"></span>
+        <strong id="pairTitle">Камера</strong>
+        <p id="help"></p>
+        <div id="moveGuide">
+          <strong>Как переместить слой</strong>
+          <p>Выдели слой в Figma и нажми «Начать» после калибровки.</p>
+          <div class="row">
+            <div><canvas aria-hidden="true"></canvas>Щипок</div>
+            <div><canvas aria-hidden="true"></canvas>Двигай кисть</div>
+            <div><canvas aria-hidden="true"></canvas>Отпусти</div>
+          </div>
         </div>
-        <output id="code" hidden></output>
-        <p id="help">Связываюсь с локальным сервисом…</p>
-        <input id="address" aria-label="Адрес страницы камеры" readonly hidden />
       </section>
-
+      <section id="camera" hidden>
+        <img id="video" alt="" hidden />
+        <canvas id="hands" width="608" height="342" aria-label="Зеркальная схема кистей"></canvas>
+        <span id="noHand">Покажи кисть целиком</span>
+      </section>
+      <section id="calibration" class="stack" hidden>
+        <div class="row"><strong id="stage"></strong><button id="reset">Начать заново</button></div>
+        <progress id="hold" max="1" value="0" aria-label="Удержание позы"></progress>
+        <strong id="instruction" role="status"></strong>
+      </section>
       <section id="tools" class="stack" hidden>
         <div class="row">
           <strong id="previewTitle">Предпросмотр</strong>
@@ -80,6 +93,10 @@
         </div>
         <p id="hint"></p>
       </section>
+      <div class="row" id="cameraBar" hidden>
+        <button id="show">Показать камеру</button>
+        <button id="calibrate">Калибровка</button>
+      </div>
     </main>
 
     <div class="summary row">
@@ -99,8 +116,7 @@
         <div></div>
       </div>
       <div class="row" id="pairActions">
-        <button id="connect" class="primary" disabled>Подключить камеру</button>
-        <button id="copy">Скопировать адрес</button>
+        <button id="connect" class="primary" disabled>Включить камеру</button>
       </div>
       <div class="row" id="actions" hidden>
         <button id="toggle" class="primary">Начать</button>

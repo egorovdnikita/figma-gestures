@@ -1,28 +1,8 @@
-import {
-  modes,
-  poses,
-  type Command,
-  type ToCamera,
-  type ToPlugin,
-  type FromCamera,
-  type FromPlugin,
-  type State,
-} from './types'
-
+import { modes, poses, type Command, type State } from './types'
 export const PORT = 38471
-export const HOST = '127.0.0.1'
-export const HTTP_URL = 'http://' + HOST + ':' + PORT
-export const WS_URL = 'ws://' + HOST + ':' + PORT
 // Валидатор Desktop не принимает числовой хост в devAllowedDomains.
 export const PLUGIN_WS_URL = 'ws://localhost:' + PORT
-type Routes = {
-  camera: ToCamera
-  plugin: ToPlugin
-  ui: State
-  main: Command
-  fromCamera: FromCamera
-  fromPlugin: FromPlugin
-}
+type Routes = { main: Command; ui: State }
 type Body = Routes[keyof Routes]
 export function encode(seq: number, body: Body) {
   return JSON.stringify({ v: 1, seq, body })
@@ -32,7 +12,6 @@ const obj = (x: any): x is Obj => x !== null && typeof x === 'object' && !Array.
 const exact = (x: Obj, keys: string) => Object.keys(x).sort().join(' ') === keys.split(' ').sort().join(' ')
 const between = (n: unknown, min: number, max: number) => typeof n === 'number' && n >= min && n <= max
 const id = (n: number) => Number.isSafeInteger(n) && n > 0
-const code = (b: Obj) => exact(b, 'type code') && typeof b.code === 'string' && /^\d{6}$/.test(b.code)
 function frame(b: Obj) {
   return (
     exact(b, 'type hands time') &&
@@ -75,28 +54,6 @@ function geometry(t: any) {
 function valid(dest: keyof Routes, b: Obj): boolean {
   const plain = (...names: string[]) => exact(b, 'type') && names.includes(b.type)
   switch (dest) {
-    case 'fromPlugin':
-      return (
-        plain('connect', 'ping') ||
-        (b.type === 'rendered' &&
-          exact(b, 'type time end') &&
-          id(b.time) &&
-          id(b.end) &&
-          between(b.end - b.time, 0, 1000))
-      )
-    case 'fromCamera':
-      return plain('ping', 'ready') || (b.type === 'pair' && code(b)) || (b.type === 'frame' && frame(b))
-    case 'camera':
-    case 'plugin':
-      return (
-        plain('paired', 'pong', 'probe') ||
-        (b.type === 'error' &&
-          exact(b, 'type message') &&
-          typeof b.message === 'string' &&
-          b.message.length <= 240) ||
-        (dest === 'plugin' &&
-          (plain('ready') || (b.type === 'code' && code(b)) || (b.type === 'frame' && frame(b))))
-      )
     case 'main':
       return (
         plain(
@@ -107,9 +64,10 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'start',
           'pause',
           'cancel',
-          'open',
           'parent',
           'tick',
+          'hidden',
+          'blur',
         ) ||
         (b.type === 'moveSelection' &&
           exact(b, 'type token step') &&

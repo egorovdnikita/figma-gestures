@@ -41,15 +41,6 @@ export type Hand = {
   angle: number
 }
 export type Frame = { hands: Hand[]; time: number }
-export type FromCamera =
-  { type: 'pair'; code: string } | { type: 'ready' } | ({ type: 'frame' } & Frame) | { type: 'ping' }
-export type FromPlugin = { type: 'connect' | 'ping' } | { type: 'rendered'; time: number; end: number }
-export type ToCamera = { type: 'paired' | 'pong' | 'probe' } | { type: 'error'; message: string }
-export type ToPlugin =
-  | { type: 'code'; code: string }
-  | { type: 'paired' | 'ready' | 'pong' | 'probe' }
-  | ({ type: 'frame' } & Frame)
-  | { type: 'error'; message: string }
 export type Command =
   | {
       type:
@@ -60,9 +51,10 @@ export type Command =
         | 'start'
         | 'pause'
         | 'cancel'
-        | 'open'
         | 'parent'
         | 'tick'
+        | 'hidden'
+        | 'blur'
     }
   | { type: 'apply'; tx: number }
   | { type: 'moveSelection'; token: number; step: number }

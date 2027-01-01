@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Gesture Controls Camera</string>
+<key>CFBundleDisplayName</key><string>Gesture Controls Camera</string>
+<key>CFBundleIdentifier</key><string>local.gesturecontrols.camera</string>
+<key>CFBundleExecutable</key><string>GestureControlsCamera</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSUIElement</key><true/>
+<key>NSCameraUsageDescription</key><string>Камера нужна для управления жестами в Figma. Видео обрабатывается на этом Mac и не сохраняется.</string>
+</dict></plist>

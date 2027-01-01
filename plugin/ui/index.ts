@@ -1,6 +1,9 @@
-import { HTTP_URL } from '../../shared/protocol'
+import { Tracker, prompts } from '../../controller/tracking'
+import { handView } from '../../controller/visual'
+import { drawExamples } from '../../controller/examples'
+import type { Sample } from '../../shared/camera'
 import type { Axis, Mode, State } from '../../shared/types'
-import { connection, send, type Session } from './connection'
+import { connection, send, type Session, type Issue } from './connection'
 import { diagram } from './diagram'
 import { metrics } from './metrics'
 
@@ -57,7 +60,7 @@ let axis: Axis = 'all'
 let state: State | undefined
 let session: Session = { stage: 'connecting' }
 let compact = false
-let until = 0
+
 let pending: number | undefined
 let controlsKey = ''
 let lastTracked = -Infinity
@@ -83,42 +86,123 @@ function status(label: string, tone = '') {
   get('status').dataset.tone = tone
 }
 
-function countdown() {
-  if (!until) return text('time')
-  const left = Math.max(0, Math.ceil((until - Date.now()) / 1000))
-  text('time', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'))
+const errors: Record<Issue, [string, string]> = {
+  offline: ['Помощник не запущен', 'Открой Gesture Controls Camera в папке «Программы» своего пользователя.'],
+  main: ['Figma не отвечает', 'Перезапусти Gesture Controls в этом файле.'],
+  lost: ['Связь потеряна', 'Подключи камеру заново. Управление останется на паузе.'],
+  delayed: ['Связь потеряна', 'Помощник перестал отвечать. Подключи камеру заново.'],
+  stalled: ['Связь потеряна', 'Нет свежих кадров с камеры. Подключи её заново.'],
+  invalid: ['Связь потеряна', 'Не удалось обработать данные камеры. Подключи её заново.'],
+  busy: ['Камера занята', 'Останови видео в другом приложении и повтори подключение.'],
+  missing: ['Камера не найдена', 'Подключи камеру и повтори подключение.'],
+  denied: [
+    'Нет доступа',
+    'Системные настройки → Конфиденциальность и безопасность → Камера → Gesture Controls Camera. Разреши доступ и нажми «Повторить».',
+  ],
+  version: ['Несовместимая версия', 'Обнови помощника и плагин из одной сборки.'],
+  occupied: ['Помощник занят', 'Отключи камеру в другой панели Gesture Controls.'],
+  trust: ['Не удалось проверить подключение', 'Обнови локальную установку Gesture Controls.'],
 }
-setInterval(countdown, 500)
-
+let requested = false
+let calibratedOnce = false
+let tracker = new Tracker()
+const view = handView(get('hands') as HTMLCanvasElement)
+const image = get('video') as HTMLImageElement
+const hold = get('hold') as HTMLProgressElement
+function hideImage() {
+  image.removeAttribute('src')
+  image.hidden = true
+  view.clear()
+  get('noHand').hidden = false
+}
+function camera() {
+  const calibrating = session.stage === 'calibration'
+  const ready = session.stage === 'ready' && !!state?.ready
+  const show = !compact && !document.hidden && (calibrating || (requested && ready))
+  document.body.classList.toggle('watching', show && ready)
+  if (get('camera').hidden === show) {
+    get('camera').hidden = !show
+    if (!show) hideImage()
+  }
+  link.show(show)
+  get('cameraBar').hidden = !ready
+  get('calibrate').hidden = !!state?.active
+  text('show', show ? 'Скрыть камеру' : 'Показать камеру')
+  get('calibration').hidden = !calibrating
+}
+function instruction() {
+  const cal = tracker.calibration
+  text('stage', 'Шаг ' + (cal.stage + 1) + ' из 5')
+  text('instruction', prompts[cal.stage])
+  hold.value = cal.progress
+}
 function pairing() {
-  const { stage, code, error } = session
-  const offline = stage === 'offline'
-  const entering = stage === 'code'
-  const calibrating = stage === 'paired' || stage === 'ready'
-  const expired = error?.includes('новый код')
+  const { stage, error } = session
+  const calibrating = stage === 'calibration'
+  const waiting = stage === 'permission' || stage === 'request'
+  const connecting = stage === 'connecting' || stage === 'ready'
+  const [title, help] = error
+    ? errors[error]
+    : waiting
+      ? [
+          stage === 'permission' ? 'Разреши доступ к камере в macOS' : 'Включаю камеру…',
+          'Доступ нужен только к видео.',
+        ]
+      : ['Управление жестами', 'Видео обрабатывается на этом Mac. После закрытия плагина камера выключится.']
   status(
-    offline ? 'Нет связи' : entering ? 'Камера не подключена' : calibrating ? 'Калибровка' : 'Подключение',
-    offline ? '' : 'wait',
+    error
+      ? 'Нет связи'
+      : calibrating
+        ? 'Калибровка'
+        : connecting
+          ? 'Подключение…'
+          : waiting
+            ? 'Подключаю камеру'
+            : 'Камера выключена',
+    calibrating ? 'on' : error || waiting ? 'wait' : '',
   )
-  text('pairTitle', entering ? 'Код для Chrome' : calibrating ? 'Настройка жестов' : 'Подключение камеры')
-  text(
-    'help',
-    error ||
-      (entering
-        ? 'Открой страницу в Chrome, введи код и включи камеру. Видео останется на этом устройстве.'
-        : calibrating
-          ? 'Заверши калибровку на странице камеры. После неё управление будет на паузе.'
-          : offline
-            ? 'Камера отключена. Для нового сеанса понадобится новый код.'
-            : 'Связываюсь с локальным сервисом…'),
-  )
-  text('code', code)
-  get('code').hidden = !code
-  text('connect', entering ? 'Подключить камеру' : expired ? 'Получить новый код' : 'Подключиться')
-  button('connect').disabled = !entering && !offline
-  get('pairActions').hidden = calibrating
-  get('copy').hidden = !entering
-  countdown()
+  text('pairTitle', title)
+  text('help', help)
+  get('pair').hidden = calibrating
+  get('moveGuide').hidden = !!error || waiting || calibrating
+  text('connect', waiting ? 'Отменить' : calibrating ? 'Отключить' : error ? 'Повторить' : 'Включить камеру')
+  button('connect').disabled = connecting
+  button('connect').classList.toggle('primary', !waiting && !calibrating)
+  if (calibrating) instruction()
+}
+function sample(s: Sample) {
+  const now = performance.now()
+  const observations = tracker.update(s.detections, s.width, s.height, now)
+  const hands = observations.map((o) => o.hand)
+  if (!get('camera').hidden) {
+    if (s.jpeg) {
+      image.src = 'data:image/jpeg;base64,' + s.jpeg
+      image.hidden = false
+    }
+    view.draw(
+      observations.map((o) => o.points),
+      hands,
+      tracker.calibration.stage,
+      now,
+      s.width,
+      s.height,
+    )
+    get('noHand').hidden = !!hands.length
+  }
+  if (session.stage === 'calibration') {
+    if (!tracker.calibration.ready) {
+      instruction()
+      return
+    }
+    if (!calibratedOnce) {
+      calibratedOnce = true
+      setTool('move')
+    }
+    link.calibrated()
+    return
+  }
+  if (session.stage === 'ready' && state?.ready && !document.hidden)
+    send({ type: 'frame', time: s.time, hands: state.active ? hands : [] })
 }
 
 function controls({
@@ -188,13 +272,15 @@ function readout(s: State) {
     : preview?.value || target.value || ''
   text(
     'previewTitle',
-    moving
-      ? 'Масштаб холста'
-      : selecting
-        ? 'Область просмотра'
-        : target.reason
-          ? 'Инструмент недоступен'
-          : 'Предпросмотр',
+    mode === 'move' && !target.reason
+      ? 'Положение на холсте'
+      : moving
+        ? 'Масштаб холста'
+        : selecting
+          ? 'Область просмотра'
+          : target.reason
+            ? 'Инструмент недоступен'
+            : 'Предпросмотр',
   )
   text('value', value)
   get('value').classList.toggle('long', value.length > 23)
@@ -227,6 +313,7 @@ function readout(s: State) {
   const guidance = [selectionHint, layoutHint, startHint].filter(Boolean).join(' ')
   const hint =
     notice ||
+    (mode === 'move' && !active && !target.reason ? 'Нажми «Начать». Щипок двигает слой на холсте.' : '') ||
     (selecting && (map?.pointer || s.hint.startsWith('Сложная форма')) ? s.hint : '') ||
     (mode !== 'move' && target.reason) ||
     guidance ||
@@ -251,17 +338,24 @@ function readout(s: State) {
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
   if (!compact) diagram(s)
   text('toggle', active ? 'Пауза' : 'Начать')
+  if (requested && !compact) text('layerType', names[mode])
   button('toggle').disabled = !active && !!target.reason
   button('toggle').classList.toggle('primary', !active && !(move && (selecting || target.reason)))
-  button('apply').hidden = button('cancel').hidden = !preview
+  button('cancel').hidden = !preview
+  button('apply').hidden = !preview || mode === 'move'
   button('apply').disabled = tx === undefined || pending === tx || !preview?.changed || !active || !tracking
 }
 
 function render() {
   const ready = session.stage === 'ready' && !!state?.ready
+  document.body.classList.toggle('ready', ready)
   get('pair').hidden = get('pairActions').hidden = ready
+  document.querySelector<HTMLElement>('.controls')!.hidden = !ready
+  camera()
   get('tools').hidden = get('actions').hidden = !ready
-  button('disconnect').disabled = session.stage === 'offline'
+  button('disconnect').hidden = !ready
+  button('disconnect').disabled = !ready
+  button('compact').hidden = !ready
   button('compact').disabled = !ready
   if (state) controls(state)
   else if (!controlsKey) controls({ mode: 'gap', step: 4, axis: 'all', target: { name: '', type: '' } })
@@ -278,12 +372,15 @@ function render() {
 const link = connection(
   (next) => {
     session = next
-    until = next.stage === 'code' ? Date.now() + 120000 : 0
+    if (next.stage === 'calibration' || next.stage === 'offline') {
+      tracker = new Tracker()
+      requested = false
+      hideImage()
+    }
     if (next.stage !== 'ready') {
       lastTracked = -Infinity
       measure()
       pending = undefined
-      get('address').hidden = true
     }
     render()
   },
@@ -291,8 +388,9 @@ const link = connection(
     state = next
     if (pending !== next.tx) pending = undefined
     render()
-    measure(next)
+    if (!document.hidden && session.stage === 'ready') measure(next, !get('camera').hidden)
   },
+  sample,
 )
 
 function setTool(mode: Mode, step = steps[mode]) {
@@ -364,29 +462,24 @@ moveButton.onclick = (event) => {
   send({ type: 'moveSelection', token, step: steps.move })
   document.body.focus()
 }
-button('connect').onclick = () => (session.stage === 'code' ? send({ type: 'open' }) : link.connect())
-button('disconnect').onclick = () => link.disconnect()
-
-button('copy').onclick = async () => {
-  const field = get('address') as HTMLInputElement
-  try {
-    await navigator.clipboard.writeText(HTTP_URL)
-  } catch {
-    field.hidden = false
-    field.value = HTTP_URL
-    field.select()
-    try {
-      if (!document.execCommand('copy')) throw new Error()
-      field.hidden = true
-    } catch {
-      text('help', 'Скопируй адрес через ⌘C и открой его в Chrome.')
-      return
-    }
-  }
-  text('copy', 'Адрес скопирован')
-  setTimeout(() => text('copy', 'Скопировать адрес'), 2000)
+button('connect').onclick = (event) => {
+  if (!event.isTrusted || document.hidden) return
+  if (session.stage === 'standby' || session.stage === 'offline') link.start()
+  else link.disconnect()
 }
-
+button('disconnect').onclick = () => link.disconnect()
+button('show').onclick = () => {
+  requested = !requested
+  render()
+}
+button('calibrate').onclick = () => {
+  if (!state?.active) link.restart()
+}
+button('reset').onclick = () => {
+  tracker = new Tracker()
+  hideImage()
+  instruction()
+}
 function apply(event: MouseEvent | KeyboardEvent) {
   if (!event.isTrusted || !document.hasFocus() || document.hidden || session.stage !== 'ready') return
   if (
@@ -433,6 +526,15 @@ document.addEventListener('keydown', (event) => {
   }
 })
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) send({ type: 'pause' })
+  if (document.hidden) {
+    requested = false
+    measure()
+    send({ type: 'hidden' })
+  }
+  camera()
 })
+window.addEventListener('blur', () => {
+  if (state?.active && state.mode === 'move') send({ type: 'blur' })
+})
+drawExamples()
 link.connect()

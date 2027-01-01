@@ -235,13 +235,6 @@ svg:not(#diagram) {
 #step {
   width: 104px;
 }
-#time {
-  font-variant-numeric: tabular-nums;
-}
-#code {
-  letter-spacing: 0.12em;
-  user-select: all;
-}
 #diagram {
   width: 100%;
   height: 104px;
@@ -337,4 +330,153 @@ footer button {
   text-align: right;
   overflow-wrap: anywhere;
   max-height: 24px;
+}
+
+#pair {
+  gap: 12px;
+}
+#pairTitle {
+  font-size: 16px;
+  line-height: 22px;
+}
+#pair p {
+  font-size: 13px;
+  line-height: 18px;
+}
+#moveGuide {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  margin-top: 12px;
+}
+#moveGuide p {
+  margin: 4px 0 12px;
+}
+#moveGuide .row > div {
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+  font-size: 11px;
+}
+#moveGuide canvas {
+  display: block;
+  width: 100%;
+  height: 60px;
+  object-fit: cover;
+  background: #101010;
+  border-radius: 7px;
+  margin-bottom: 6px;
+}
+#camera {
+  position: relative;
+  overflow: hidden;
+  background: #121212;
+  isolation: isolate;
+  width: 304px;
+  height: 171px;
+  border-radius: 8px;
+}
+#video,
+#hands {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#video {
+  transform: scaleX(-1);
+  opacity: 0.73;
+}
+#noHand {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #000b;
+  color: #fff;
+  border-radius: 6px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+#hold {
+  width: 100%;
+  height: 5px;
+  appearance: none;
+  border: none;
+}
+#hold::-webkit-progress-bar {
+  background: var(--secondary);
+}
+#hold::-webkit-progress-value {
+  background: var(--accent);
+}
+#instruction {
+  font-size: 15px;
+  line-height: 21px;
+}
+#cameraBar {
+  margin-top: auto;
+}
+#cameraBar button {
+  height: 26px;
+  flex: 1;
+}
+body.ready main {
+  gap: 8px;
+}
+body.ready #diagram {
+  height: 78px;
+}
+body.ready.pad #diagram {
+  height: 50px;
+}
+body.ready.selecting #diagram {
+  height: 60px;
+}
+body.ready.watching #groups,
+body.ready.watching #step,
+body.ready.watching #axis,
+body.ready.watching #order,
+body.ready.watching #previewTitle {
+  display: none;
+}
+body.ready.watching .controls .stack {
+  display: none;
+}
+body.ready.watching .controls {
+  padding-bottom: 0;
+  border: 0;
+}
+body.ready.watching #tools {
+  display: grid;
+  grid-template-columns: 86px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  row-gap: 3px;
+}
+body.ready.watching #tools > .row {
+  display: none;
+}
+body.ready.watching #diagram {
+  height: 62px;
+  grid-row: 1/3;
+  align-self: center;
+}
+body.ready.watching #value {
+  font-size: 15px;
+  line-height: 19px;
+}
+body.ready.watching #hint {
+  font-size: 11px;
+  line-height: 14px;
+}
+body.ready.watching #diagram[hidden] ~ * {
+  grid-column: 1/-1;
+}
+body.ready.watching .readout {
+  min-width: 0;
+}
+body.ready.watching #layerType {
+  max-width: 130px;
+  overflow: hidden;
 }

@@ -1,7 +1,16 @@
-import { HTTP_URL, receiver, encode } from '../../shared/protocol'
+import { receiver, encode } from '../../shared/protocol'
 import type { State, Command, Frame, Mode } from '../../shared/types'
 import { Gesture, prompts } from '../../shared/gesture'
-import { inspect, moveCandidate, apply, capture, preview, isCurrent, type Snapshot } from './document'
+import {
+  inspect,
+  moveCandidate,
+  liveMove,
+  apply,
+  capture,
+  preview,
+  isCurrent,
+  type Snapshot,
+} from './document'
 import { Canvas } from './canvas'
 
 figma.showUI(__html__, { width: 328, height: 480, themeColors: true })
@@ -48,7 +57,15 @@ function notice(message?: string, ms = 3000) {
   state.notice = message
   noticeUntil = Date.now() + ms
 }
+let moving: ReturnType<typeof liveMove> | undefined
+let fineUntil = 0,
+  fine = false
 function clear(wait = false) {
+  const current = moving
+  moving = undefined
+  current?.cancel()
+  fineUntil = 0
+  fine = false
   gesture.reset(wait)
   canvas.reset()
   snap = undefined
@@ -102,7 +119,7 @@ function refresh() {
 }
 function interrupt(message?: string) {
   const hadDraft = !!snap
-  clear()
+  clear(!!moving)
   refresh()
   if (!fatal) notice(hadDraft ? message : undefined)
   render()
@@ -130,7 +147,10 @@ function expire() {
     lose()
     clear()
     last = 0
-    if (hadDraft) notice('Рука потеряна. Повтори жест')
+    if (hadDraft) {
+      refresh()
+      notice('Рука потеряна. Повтори жест')
+    }
     return true
   }
   return false
@@ -160,7 +180,15 @@ function frame(m: Frame) {
     return
   }
   const b = figma.viewport.bounds
-  const kind = gesture.update(m, state.mode, state.step, b.width, b.height, snap?.target.box.width)
+  const scale = fine ? 0.25 : 1
+  const kind = gesture.update(
+    m,
+    state.mode,
+    state.step,
+    b.width * scale,
+    b.height * scale,
+    snap?.target.box.width,
+  )
   if (kind === 'regrip') state.tx = undefined
   if (kind === 'uncertain') return
   if (kind === 'lost') {
@@ -175,6 +203,10 @@ function frame(m: Frame) {
   }
   if (kind === 'capture') {
     snap = capture(state.mode, state.axis)
+    if (state.mode === 'move') {
+      moving = liveMove(snap)
+      fine = m.time < fineUntil
+    }
     state.target = snap.target
     zoom = figma.viewport.zoom
     notice()
@@ -182,16 +214,29 @@ function frame(m: Frame) {
   if (snap && (kind === 'preview' || kind === 'capture')) {
     const next = preview(snap, gesture.change)
     state.preview = next
+    if (moving && next.box) {
+      moving.update(next.box)
+      if (gesture.phase === 'review') {
+        const moved = moving.finish()
+        moving = undefined
+        clear()
+        refresh()
+        if (moved) {
+          fineUntil = m.time + 2200
+          notice('Перемещено. Ещё щипок для точной настройки', 1600)
+        } else notice('Дождись захвата, затем двигай кисть', 900)
+      } else
+        gesture.hint = fine
+          ? 'Точная настройка. Отпусти щипок, чтобы закончить'
+          : 'Двигай кисть. Отпусти щипок, чтобы закончить'
+      return
+    }
     if (gesture.phase === 'review') {
       // После нового захвата старый клик из очереди UI больше не действителен.
       if (next.changed) state.tx = ++approval
       else {
-        const move = state.mode === 'move'
-        clear(!move)
-        notice(
-          move ? 'Сначала удержи щипок. Двигай кисть после захвата' : 'Значение не изменилось. Повтори жест',
-          1300,
-        )
+        clear(true)
+        notice('Значение не изменилось. Повтори жест', 1300)
       }
     }
   }
@@ -267,9 +312,6 @@ async function handle(m: Command) {
       state.ready = true
       refresh()
       break
-    case 'open':
-      if (session === 'waiting') figma.openExternal(HTTP_URL)
-      return
     case 'compact':
       figma.ui.resize(328, m.compact ? 128 : 480)
       return
@@ -312,12 +354,32 @@ async function handle(m: Command) {
         notice()
       }
       break
+    case 'hidden':
+    case 'blur':
+      if (!state.active) return
+      if (m.type === 'blur' && state.mode !== 'move') return
+      if (state.mode === 'browse') {
+        // От скрытой панели нет кадров. При возврате нужен новый захват ладони.
+        lose()
+        last = 0
+        state.frameTime = undefined
+      } else {
+        stop()
+        refresh()
+        notice(
+          m.type === 'blur' ? 'Панель потеряла фокус. Нажми «Начать»' : 'Панель была скрыта. Нажми «Начать»',
+          Infinity,
+        )
+      }
+      break
     case 'pause':
       stop()
+      refresh()
       notice()
       break
     case 'cancel':
       clear(true)
+      refresh()
       notice('Изменение отменено')
       break
     case 'parent':
@@ -327,7 +389,14 @@ async function handle(m: Command) {
       await confirm(m.tx, true)
       break
     case 'frame':
-      if (!state.active) return
+      if (!state.active) {
+        // На паузе только подтверждаем время пустого кадра для замера.
+        const age = Date.now() - m.time
+        if (!state.ready || m.hands.length || age > 250 || age < -50 || m.time <= (state.frameTime || 0))
+          return
+        state.frameTime = m.time
+        break
+      }
       if (busy) {
         if (m.time > (state.frameTime || 0)) {
           if (m.time - last > 200 || !gesture.hasHands(m.hands)) lose()
@@ -352,11 +421,11 @@ figma.ui.onmessage = (raw) => {
 function changed() {
   canvas.invalidate()
   if (busy) return
-  if (snap && !isCurrent(snap)) {
+  if (snap && !(moving ? moving.current() : isCurrent(snap))) {
     interrupt('Объект изменился. Начни жест заново')
     return
   }
-  refresh()
+  if (!moving) refresh()
   render()
 }
 let page = figma.currentPage
@@ -379,7 +448,7 @@ figma.on('currentpagechange', () => {
   stop()
   canvas.invalidate()
   refresh()
-  notice('Страница изменена. Нажми «Начать»')
+  notice('Страница изменена. Нажми «Начать»', Infinity)
   render()
 })
 const timer = setInterval(() => {

@@ -132,7 +132,7 @@ function numbered(c: CanvasRenderingContext2D, p: Point[], w: number, h: number)
   }
 }
 
-export function handView(canvas: HTMLCanvasElement, video: HTMLVideoElement) {
+export function handView(canvas: HTMLCanvasElement) {
   const c = canvas.getContext('2d')!
   const grips = new Grips()
   let paint: ReturnType<typeof handPainter> | undefined
@@ -140,20 +140,28 @@ export function handView(canvas: HTMLCanvasElement, video: HTMLVideoElement) {
     c.clearRect(0, 0, canvas.width, canvas.height)
     grips.update([], 0)
   }
-  const draw = (groups: Point[][], hands: Hand[], stage: number, time: number) => {
+  const draw = (
+    groups: Point[][],
+    hands: Hand[],
+    stage: number,
+    time: number,
+    width: number,
+    height: number,
+  ) => {
     if (!groups.length) return clear()
     const w = canvas.clientWidth,
       h = canvas.clientHeight
     if (!w || !h) return clear()
     const dpr = window.devicePixelRatio || 1
+    const scale = w / 480
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr)
       canvas.height = Math.round(h * dpr)
     }
-    c.setTransform(dpr, 0, 0, dpr, 0, 0)
-    c.clearRect(0, 0, w, h)
+    c.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0)
+    c.clearRect(0, 0, w / scale, h / scale)
     paint ??= handPainter(c)
-    const map = fit(w, h, video.videoWidth || 1280, video.videoHeight || 720)
+    const map = fit(w / scale, h / scale, width, height)
     const held = grips.update(hands, time)
     groups.forEach((group, i) => {
       if (group.length !== 21) return
@@ -185,13 +193,13 @@ export function handView(canvas: HTMLCanvasElement, video: HTMLVideoElement) {
       c.arc(palm.x, palm.y, 2.5, 0, tau)
       c.fill()
       if (hand) {
-        if (pose === 'open') numbered(c, p, w, h)
+        if (pose === 'open') numbered(c, p, w / scale, h / scale)
         if (grip) {
           c.lineWidth = 3
           c.lineCap = 'round'
           ring(c, map(hand), 16, Math.min(1, (time - grip.since) / 200))
         }
-        label(c, p, grip?.origin ? 'Щипок удержан' : names[pose], w, h)
+        label(c, p, grip?.origin ? 'Щипок удержан' : names[pose], w / scale, h / scale)
       }
       c.restore()
     })

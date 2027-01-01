@@ -1,5 +1,4 @@
 import test from 'node:test'
-import { framePump } from '../controller/frames'
 import { pinch, fingers } from '../controller/examples'
 import assert from 'node:assert/strict'
 import { Calibration, Tracker, type Detection, type Observed } from '../controller/tracking'
@@ -199,57 +198,6 @@ test('Калибровка требует непрерывного удержа�
   assert.equal(new Calibration().spreadRange, null)
 })
 
-test('Три сеанса завершают чтение и освобождают кадры даже при поздней остановке', async () => {
-  let closed = 0,
-    processed = 0,
-    cancelled = 0
-  for (let run = 0; run < 3; run++) {
-    const input = new ReadableStream<{ close(): void }>({
-      start(source) {
-        source.enqueue({ close: () => closed++ })
-      },
-      cancel() {
-        cancelled++
-      },
-    })
-    const pump = framePump(
-      input,
-      () => processed++,
-      () => assert.fail('Обрыв потока'),
-    )
-    await pump.next()
-    const pending = pump.next()
-    pump.stop()
-    pump.stop()
-    await pending
-    await pump.next()
-  }
-  assert.deepEqual({ closed, processed, cancelled }, { closed: 3, processed: 3, cancelled: 3 })
-})
-
-test('Ошибка передачи кадра освобождает его и останавливает обработку', async () => {
-  let closed = 0,
-    failed = 0
-  const input = new ReadableStream<{ close(): void }>({
-    start(source) {
-      source.enqueue({ close: () => closed++ })
-    },
-  })
-  const pump = framePump(
-    input,
-    () => {
-      throw new Error()
-    },
-    () => {
-      failed++
-      pump.stop()
-    },
-  )
-  await pump.next()
-  await pump.next()
-  assert.deepEqual({ closed, failed }, { closed: 1, failed: 1 })
-})
-
 function fold(input: Detection, ...tips: number[]) {
   for (const tip of tips) input.points[tip].y = 450 / 720
 }
@@ -439,4 +387,48 @@ test('Калибровка и Интервал от сырых точек кис
   hold(80, true)
   assert.equal(gesture.change.delta, 4)
   assert.equal(confirmations, 1)
+})
+
+test('Точки Vision через Tracker до Card. Поворот кисти, обе стороны, потеря в кадре и перенос одним жестом', async () => {
+  const { host } = await import('./host')
+  const { observation } = await import('../shared/camera')
+  for (const side of ['Left', 'Right']) {
+    let t = 100000
+    const h = await host(() => t)
+    h.figma.viewport.bounds.width = 1280
+    h.figma.viewport.bounds.height = 720
+    for (const type of ['connect', 'paired', 'ready'] as const) h.send({ type })
+    h.send({ type: 'mode', mode: 'move', axis: 'all', step: 1 })
+    h.send({ type: 'start' })
+    const tracker = new Tracker()
+    function input(shape: number[][], shift = 0, weak = false) {
+      const points = example(shape, side).points
+      const joints = points.map(({ x, y }, i) => {
+        const u = (x - 0.5) * 1280,
+          v = (y - 0.5) * 720
+        const a = 0.42
+        return [
+          0.5 + (u * Math.cos(a) - v * Math.sin(a) - shift) / 1280,
+          0.5 + (u * Math.sin(a) + v * Math.cos(a)) / 720,
+          weak && i === 4 ? 0.08 : 0.96,
+        ]
+      })
+      const data = observation({ width: 1280, height: 720, time: (t += 40), hands: [{ side, joints }] })
+      const hands = tracker.update(data.detections, 1280, 720, t).map((o) => o.hand)
+      h.send({ type: 'frame', hands, time: t })
+    }
+    for (let i = 0; i < 10; i++) input(pinch)
+    for (let i = 1; i <= 8; i++) input(pinch, i * 8)
+    for (let i = 0; i < 6; i++) input(pinch, 64)
+    assert.ok(Math.abs(h.card.x - 64) <= 3)
+    const prior = h.card.x
+    input(pinch, 68, true)
+    assert.equal(h.state.tracking, false)
+    for (let i = 0; i < 7; i++) input(pinch, 74)
+    assert.equal(h.card.x, prior)
+    for (let i = 0; i < 10; i++) input(fingers, 74)
+    assert.ok(Math.abs(h.card.x - 64) <= 3)
+    assert.equal(h.commits, 1)
+    assert.equal(h.state.tx, undefined)
+  }
 })

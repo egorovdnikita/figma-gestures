@@ -4,3 +4,6 @@ dist/
 .env*
 .tmp/
 *.log
+
+macos/.build/
+macos/.swiftpm/
