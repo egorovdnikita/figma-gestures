@@ -44,14 +44,14 @@ async function setup() {
     }
     derive(label: string) {
       return createHmac('sha256', key)
-        .update('gc2|' + label + '|' + this.hello + '|' + this.nonce)
+        .update('gc3|' + label + '|' + this.hello + '|' + this.nonce)
         .digest()
     }
     send(packet: string | Uint8Array) {
       if (typeof packet === 'string') {
         const [version, nonce, proof] = packet.split('.')
         this.nonce = nonce
-        assert.equal(version, 'gc2')
+        assert.equal(version, 'gc3')
         assert.equal(proof, this.derive('proof').toString('base64'))
       } else {
         const bytes = Buffer.from(packet)
@@ -74,7 +74,7 @@ async function setup() {
       this.onmessage({ data: Uint8Array.from(b).buffer })
     }
     authenticate() {
-      this.onmessage({ data: 'gc2.' + this.hello })
+      this.onmessage({ data: 'gc3.' + this.hello })
       this.emit('online')
     }
     close() {
@@ -83,6 +83,11 @@ async function setup() {
   }
   const callbacks: Record<string, Function> = {}
   const window = {
+    screenX: 1680,
+    screenY: 31,
+    outerWidth: 1920,
+    outerHeight: 942,
+    devicePixelRatio: 1,
     setInterval: (cb: Function) => (callbacks.interval = cb),
     addEventListener: (s: string, cb: Function) => (callbacks[s] = cb),
   }
@@ -106,6 +111,7 @@ async function setup() {
     performance: { now: () => now },
     Date: { now: () => now },
     parent,
+    document: { hidden: false, hasFocus: () => true },
     window,
     WebSocket: Socket,
   }
@@ -116,7 +122,7 @@ async function setup() {
     (s: Sample) => samples.push(s),
     key,
   )
-  const update = () => {
+  const update = (patch: Partial<State> = {}) => {
     const s: State = {
       type: 'state',
       mode: 'move',
@@ -128,6 +134,7 @@ async function setup() {
       active: false,
       tracking: false,
       ready: false,
+      ...patch,
     }
     callbacks.message({ source: null, data: { pluginMessage: encode(++seq, s) } })
   }
@@ -252,4 +259,43 @@ test('Пропуск камеры отличается от молчания п�
     assert.equal(h.events.at(-1), 'disconnect')
     assert.equal(h.commands.at(-1), 'stop')
   }
+})
+
+test('Состояние выбора проходит в защищённый канал без имени слоя. Уход и пауза скрывают рамку', async () => {
+  const h = await setup()
+  h.socket.authenticate()
+  h.link.start()
+  h.socket.emit('running')
+  const bounds = { x: 0, y: 0, width: 1000, height: 500 }
+  const patch: Partial<State> = {
+    mode: 'select',
+    active: true,
+    ready: true,
+    tracking: true,
+    frameTime: 10000,
+    map: {
+      bounds,
+      boxes: [],
+      pointing: true,
+      armed: true,
+      pointer: { x: 40, y: 60 },
+      viewport: { ...bounds, x: 330 },
+      candidate: 'Never send me',
+      candidateBox: { x: 20, y: 20, width: 60, height: 80 },
+    },
+  }
+  h.update(patch)
+  assert.equal(h.commands.at(-1), 'aim:[10000,1680,31,1920,942,1,330,0,1000,500,40,60,20,20,60,80,0,0,1]')
+  h.socket.emit('aimShown')
+  assert.equal(h.session.stage, 'ready')
+  assert.match(h.link.aimInfo(), /отправлено 1 .*виден/)
+  h.callbacks.blur()
+  assert.equal(h.commands.at(-1), 'clearAim')
+  h.update(patch)
+  h.update({ ...patch, active: false })
+  h.update({ ...patch, active: false })
+  assert.deepEqual(
+    h.commands.map((s) => s.split(':')[0]),
+    ['start', 'aim', 'clearAim', 'aim', 'clearAim'],
+  )
 })

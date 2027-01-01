@@ -101,6 +101,11 @@ export interface State {
     bounds: Box
     boxes: Box[]
     pointer?: { x: number; y: number }
+    pointing?: boolean
+    armed?: boolean
+    ancestor?: string
+    radius?: number
+    viewport?: Box
     candidate?: string
     candidateBox?: Box
     parent?: boolean

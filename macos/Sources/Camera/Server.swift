@@ -24,6 +24,19 @@ final class Server {
   private var clients = [ObjectIdentifier: Client]()
   private var owner: Client?
   private let timer: DispatchSourceTimer
+  var onAim: (Aim?, @escaping (Status) -> Void) -> Void = { _, _ in }
+  private var lastAimStatus: Status?
+  private func draw(_ aim: Aim?) {
+    if aim == nil { lastAimStatus = nil }
+    onAim(aim) { [weak self, weak client = owner] status in
+      self?.queue.async { [weak self, weak client] in
+        guard let self, let client, self.owner === client, client.running,
+          self.lastAimStatus != status else { return }
+        self.lastAimStatus = status
+        self.status(client, status)
+      }
+    }
+  }
   var failure: (NWError) -> Void = { _ in }
   var listening: (UInt16) -> Void = { _ in }
   init(queue: DispatchQueue, key: Data, source: Source, port: UInt16 = 38471) throws {
@@ -88,6 +101,7 @@ final class Server {
     p.ended = true
     if owner === p {
       owner = nil
+      draw(nil)
       source.stop()
     }
     clients.removeValue(forKey: ObjectIdentifier(p))
@@ -140,8 +154,12 @@ final class Server {
   }
   private func command(_ p: Client, _ command: Command) throws {
     switch command {
+    case .aim(let value):
+      guard p.running else { throw WireError.invalid }
+      draw(value)
     case .pong: p.lastResponse = now()
     case .stop:
+      draw(nil)
       source.stop()
       p.streaming = false
       p.preview = false
@@ -159,6 +177,7 @@ final class Server {
           guard let self, let p, p === self.owner, p.streaming else { return }
           if s == .running { p.running = true }
           if s == .denied || s == .busy || s == .missing {
+            self.draw(nil)
             self.source.stop()
             p.streaming = false
             p.running = false

@@ -8,8 +8,14 @@ const encoder = new TextEncoder(),
   decoder = new TextDecoder('utf8', { fatal: true })
 export const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 export const unbase64 = (data: string) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-export type Control = 'start' | 'stop' | 'show' | 'hide' | 'pong'
+export type Control = 'start' | 'stop' | 'show' | 'hide' | 'pong' | 'clearAim' | `aim:${string}`
 export const statuses = [
+  'aimShown',
+  'aimInactive',
+  'aimWindow',
+  'aimBounds',
+  'aimScreen',
+  'aimLate',
   'online',
   'permission',
   'running',
@@ -69,10 +75,10 @@ export function observation(s: any): Sample {
   return { width: s.width, height: s.height, time: s.time, detections, fragments, jpeg: s.jpeg }
 }
 export function authenticate(key: Uint8Array, hello: string) {
-  if (key.length !== 32 || !/^gc2\.[A-Za-z0-9+/]{43}=$/.test(hello)) throw Error('version')
+  if (key.length !== 32 || !/^gc3\.[A-Za-z0-9+/]{43}=$/.test(hello)) throw Error('version')
   const nonce = base64(crypto.getRandomValues(new Uint8Array(32)))
   const derive = (use: string) =>
-    hmac(sha256, key, encoder.encode('gc2|' + use + '|' + hello.slice(4) + '|' + nonce))
+    hmac(sha256, key, encoder.encode('gc3|' + use + '|' + hello.slice(4) + '|' + nonce))
   const incoming = derive('camera'),
     outgoing = derive('panel')
   let tx = 0,
@@ -83,7 +89,7 @@ export function authenticate(key: Uint8Array, hello: string) {
     return data
   }
   return {
-    proof: 'gc2.' + nonce + '.' + base64(derive('proof')),
+    proof: 'gc3.' + nonce + '.' + base64(derive('proof')),
     seal: (cmd: Control) => chacha20poly1305(outgoing, iv(++tx)).encrypt(encoder.encode(cmd)),
     open: (data: ArrayBuffer): CameraStatus | Sample => {
       if (data.byteLength > 200000 || data.byteLength <= 16) throw Error('size')

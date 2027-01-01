@@ -6,6 +6,23 @@ func check(_ ok: Bool, _ name: String) {
   if !ok { fatalError("Ошибка проверки: " + name) }
 }
 func tests() throws {
+  let stamp = unixMilliseconds()
+  let geometry: [Double] = [Double(stamp), 1680, 31, 1920, 942, 1, 330, 0, 1347, 904,
+    640, 420, 480, 160, 200, 100, -15, 16, 1]
+  let aim = try Aim(geometry)
+  check(aim.fresh(at: stamp + 200) && !aim.fresh(at: stamp + 201) && !aim.fresh(at: stamp - 51), "свежесть указателя")
+  check(aim.canvas(in: aim.window, backing: 1) == CGRect(x: 2010, y: 69, width: 1347, height: 904), "второй экран и вкладки")
+  check(aim.canvas(in: aim.window.offsetBy(dx: 80, dy: 0), backing: 1) == nil, "другое окно")
+  var retina = geometry
+  retina[5] = 2
+  check(try Aim(retina).canvas(in: aim.window, backing: 2) == aim.canvas(in: aim.window, backing: 1), "Retina")
+  for (index, bad) in [(0, Double.infinity), (5, 0.0), (10, 2000.0), (14, -5.0), (18, 2.0)] {
+    var invalid = geometry
+    invalid[index] = bad
+    check((try? Aim(invalid)) == nil, "некорректная геометрия")
+  }
+  check((try? Command.decode(Data("aim:[1,2]".utf8))) == nil, "неполная рамка")
+  check(try Command.decode(Data("clearAim".utf8)) == .aim(nil), "снятие наведения")
   let root = randomBytes()
   var wire = Wire(key: root)
   let hello = wire.challenge
@@ -19,9 +36,9 @@ func tests() throws {
   func derive(_ label: String) -> Data {
     Data(
       HMAC<SHA256>.authenticationCode(
-        for: Data("gc2|\(label)|\(challenge)|\(client)".utf8), using: SymmetricKey(data: root)))
+        for: Data("gc3|\(label)|\(challenge)|\(client)".utf8), using: SymmetricKey(data: root)))
   }
-  let proof = Data("gc2.\(client).\(derive("proof").base64EncodedString())".utf8)
+  let proof = Data("gc3.\(client).\(derive("proof").base64EncodedString())".utf8)
   try wire.accept(proof)
   var other = Wire(key: root)
   do {
@@ -103,6 +120,10 @@ let queue = DispatchQueue(label: "fixture")
 let key = FileHandle.standardInput.readData(ofLength: 32)
 guard key.count == 32, let port = UInt16(CommandLine.arguments[1]) else { exit(3) }
 let server = try Server(queue: queue, key: key, source: Mock(queue), port: port)
+server.onAim = { value, _ in
+  print(value == nil ? "clear" : "aim")
+  fflush(stdout)
+}
 server.listening = {
   print("port \($0)")
   fflush(stdout)

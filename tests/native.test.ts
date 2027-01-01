@@ -19,6 +19,8 @@ test('Swift и панель · один клиент, три цикла, пре�
     assert.equal(await a.next(), 'running')
     const no = await a.next()
     assert.ok(typeof no === 'object' && !no.jpeg)
+    a.send(`aim:[${Date.now()},0,0,1200,800,2,240,0,720,760,300,180,260,140,200,100,0,4,1]`)
+    a.send('clearAim')
     a.send('show')
     let pic = await a.next()
     for (let n = 0; n < 6 && typeof pic === 'object' && !pic.jpeg; n++) pic = await a.next()
@@ -33,6 +35,7 @@ test('Swift и панель · один клиент, три цикла, пре�
     while (typeof m === 'object') m = await a.next()
     assert.equal(m, 'stopped')
   }
+  assert.equal(h.log.match(/aim\nclear/g)?.length, 3)
   const packet = a.send('pong')
   a.ws.send(packet)
   assert.equal(await a.next(), 'closed')

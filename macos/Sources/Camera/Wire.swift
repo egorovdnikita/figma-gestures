@@ -11,16 +11,16 @@ struct Wire {
   private var outgoing: UInt64 = 0
   private var incoming: UInt64 = 0
   init(key: Data) { root = SymmetricKey(data: key) }
-  var challenge: Data { Data("gc2.\(nonce)".utf8) }
+  var challenge: Data { Data("gc3.\(nonce)".utf8) }
   var authenticated: Bool { sending != nil }
   mutating func accept(_ data: Data) throws {
     let fields = String(decoding: data, as: UTF8.self).split(
       separator: ".", omittingEmptySubsequences: false)
-    guard !authenticated, fields.count == 3, fields[0] == "gc2",
+    guard !authenticated, fields.count == 3, fields[0] == "gc3",
       Data(base64Encoded: String(fields[1]))?.count == 32,
       let proof = Data(base64Encoded: String(fields[2]))
     else { throw WireError.invalid }
-    func context(_ purpose: String) -> Data { Data("gc2|\(purpose)|\(nonce)|\(fields[1])".utf8) }
+    func context(_ purpose: String) -> Data { Data("gc3|\(purpose)|\(nonce)|\(fields[1])".utf8) }
     guard
       HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: context("proof"), using: root)
     else { throw WireError.invalid }
@@ -42,19 +42,33 @@ struct Wire {
     return box.ciphertext + box.tag
   }
   mutating func open(_ data: Data) throws -> Command {
-    guard let key = receiving, data.count > 16, data.count < 64 else { throw WireError.invalid }
+    guard let key = receiving, data.count > 16, data.count <= 256 else { throw WireError.invalid }
     let box = try ChaChaPoly.SealedBox(
       nonce: Self.number(incoming + 1), ciphertext: data.dropLast(16), tag: data.suffix(16))
     let raw = try ChaChaPoly.open(box, using: key)
-    guard let command = Command(rawValue: String(decoding: raw, as: UTF8.self)) else {
-      throw WireError.invalid
-    }
+    let command = try Command.decode(raw)
     incoming += 1
     return command
   }
 }
-enum Command: String { case start, stop, show, hide, pong }
+enum Command: Equatable {
+  case start, stop, show, hide, pong, aim(Aim?)
+  static func decode(_ bytes: Data) throws -> Command {
+    switch String(decoding: bytes, as: UTF8.self) {
+    case "start": return .start
+    case "stop": return .stop
+    case "show": return .show
+    case "hide": return .hide
+    case "pong": return .pong
+    case "clearAim": return .aim(nil)
+    default:
+      guard bytes.starts(with: Data("aim:".utf8)) else { throw WireError.invalid }
+      return .aim(try Aim(JSONDecoder().decode([Double].self, from: bytes.dropFirst(4))))
+    }
+  }
+}
 enum Status: String {
+  case aimShown, aimInactive, aimWindow, aimBounds, aimScreen, aimLate
   case online, permission, running, denied, missing, busy, stopped, probe, occupied
 }
 struct Pose: Codable {

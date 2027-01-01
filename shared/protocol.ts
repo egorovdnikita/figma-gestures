@@ -142,7 +142,17 @@ function valid(dest: keyof Routes, b: Obj): boolean {
             (b.preview.limit === undefined || ['min', 'max'].includes(b.preview.limit)) &&
             typeof b.preview.value === 'string' &&
             typeof b.preview.changed === 'boolean')) &&
-        (!b.map || (box(b.map.bounds) && Array.isArray(b.map.boxes) && b.map.boxes.every(box))) &&
+        (!b.map ||
+          (box(b.map.bounds) &&
+            Array.isArray(b.map.boxes) &&
+            b.map.boxes.every(box) &&
+            (!b.map.viewport || box(b.map.viewport)) &&
+            (!b.map.candidateBox || box(b.map.candidateBox)) &&
+            (!b.map.pointer || (Number.isFinite(b.map.pointer.x) && Number.isFinite(b.map.pointer.y))) &&
+            (b.map.armed === undefined || typeof b.map.armed === 'boolean') &&
+            (b.map.pointing === undefined || typeof b.map.pointing === 'boolean') &&
+            (b.map.ancestor === undefined || typeof b.map.ancestor === 'string') &&
+            (b.map.radius === undefined || between(b.map.radius, 0, 1e9)))) &&
         (b.tx === undefined || id(b.tx)) &&
         (b.frameTime === undefined || id(b.frameTime))
       )

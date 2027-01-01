@@ -14,7 +14,7 @@ export const guide: Record<Mode, [string, string, Example]> = {
 }
 export const examples: Record<Mode, string> = {
   browse: 'Веди открытую ладонь, чтобы двигать холст. Две ладони меняют масштаб.',
-  select: 'Укажи на слой в миниатюре. Когда появится его имя, соедини большой и указательный пальцы.',
+  select: 'Веди указатель по холсту. Когда слой подсветится, сделай короткий щипок.',
   move: 'На выбранном слое удержи щипок 0,2 с и веди кисть. Отпусти щипок, чтобы закончить.',
   size: 'Сделай два щипка. Сближай кисти, чтобы уменьшить слой, разводи, чтобы увеличить. Раскрой ладони.',
   rotate: 'Оставь одну ладонь открытой. Второй рукой сделай щипок, поверни кисть и отпусти.',
@@ -37,6 +37,7 @@ export function cueFor(s: State, count: number, overlap: boolean, off: boolean, 
   if (!s.tracking && s.active && !s.preview) return ['open', 'Начни с открытой ладони']
   if (s.preview && !s.tracking) return [guide[s.mode][2], 'Верни руку в кадр']
   if (s.mode === 'browse') return count === 2 ? ['zoom', 'Масштаб холста'] : ['pan', 'Двигай холст ладонью']
+  if (s.hint === 'Удержи оба пальца для выбора родителя') return ['point', 'Два указательных · 0,7 с']
   if (s.mode === 'select')
     return s.map?.candidate ? ['choose', 'Выбери слой щипком'] : ['point', 'Укажи на слой']
   if (s.mode === 'move') return s.preview ? ['move', 'Веди кисть со щипком'] : ['pinch', 'Соедини два пальца']

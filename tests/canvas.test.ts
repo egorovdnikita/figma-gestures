@@ -264,3 +264,24 @@ test('Выбор · пустые углы эллипса, треугольник
     assert.equal(inside(shape, { x: 51, y: 31 }), false, type)
   }
 })
+
+test('Наведение на дочерний слой не меняет выделение, щипок выбирает именно подсвеченный слой', () => {
+  const { layer, page, canvas } = setup()
+  const card = layer('Card', 240, 140, 300, 260, { type: 'FRAME' })
+  const cover = layer('Cover', 300, 200, 120, 80, { parent: card })
+  const previous = layer('Tile', 10, 10, 40, 40)
+  page.selection = [previous]
+  const point = hand(0.45, 0.4, 'point')
+  canvas.select({ time: 100, hands: [point] })
+  assert.equal(canvas.map?.armed, false)
+  assert.equal(canvas.map?.ancestor, 'Card')
+  assert.equal(canvas.map?.candidate, 'Cover')
+  canvas.select({ time: 310, hands: [point] })
+  assert.equal(canvas.map?.armed, true)
+  assert.equal(page.selection[0], previous)
+  canvas.select({ time: 360, hands: [hand(0.2, 0.2, 'pinch')] })
+  assert.equal(canvas.map?.pointing, false)
+  assert.equal(page.selection[0], cover)
+  canvas.parent()
+  assert.equal(page.selection[0], card)
+})

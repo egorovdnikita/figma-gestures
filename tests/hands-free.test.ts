@@ -761,3 +761,21 @@ test('После выхода указателя за край старое по
   assert.equal(h.card.x, 0)
   assert.equal(h.commits, 0)
 })
+
+test('Авто · координаты доступны только до щипка при активном указании в окне Figma', async () => {
+  const { h, hold } = await setup()
+  Object.assign(h.figma.ui, {
+    getPosition: () => ({ windowSpace: { x: 342, y: 12 }, canvasSpace: { x: 12, y: 12 } }),
+  })
+  hold(9, hand('point', 0.08))
+  assert.equal(h.state.map?.armed, true)
+  assert.deepEqual(h.state.map?.viewport, { x: 330, y: 0, width: 1000, height: 500 })
+  hold(1, hand('pinch', 0.08))
+  assert.equal(h.state.map?.viewport, undefined)
+  assert.equal(h.commits, 0)
+  hold(6, open)
+  hold(9, hand('point', 0.08))
+  assert.ok(h.state.map?.viewport)
+  hold(1)
+  assert.equal(h.state.map?.viewport, undefined)
+})

@@ -224,6 +224,7 @@ export class Canvas {
       return
     }
     if (h.pose === 'point') {
+      map.pointing = true
       this.pinched = false
       if (this.lock !== String(h.id)) {
         this.lock = String(h.id)
@@ -238,12 +239,19 @@ export class Canvas {
           ? 'Сделай короткий щипок'
           : 'Наведи на объект'
       const candidate = item && !item.ambiguous ? item.node : undefined
+      map.ancestor = candidate ? parentOf(candidate)?.name : undefined
+      map.radius =
+        candidate && 'cornerRadius' in candidate && typeof candidate.cornerRadius === 'number'
+          ? candidate.cornerRadius
+          : 0
       map.candidate = candidate?.name
       map.candidateBox = candidate ? item?.box : undefined
       this.pointed = this.progress === 1 ? { id: h.id, time, candidate } : undefined
       map.parent = !!parentOf(candidate ?? figma.currentPage.selection[0])
+      map.armed = !!this.pointed && !!candidate
       if (this.pointed) this.progress = 0
     } else {
+      map.pointing = map.armed = false
       this.lock = ''
       const p = this.pointed
       if (!p || time - p.time > 350 || p.id !== h.id) {

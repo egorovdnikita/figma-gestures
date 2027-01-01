@@ -48,5 +48,11 @@ server.failure = { e in
   exit(1)
 }
 server.listening = { _ in save("service", "ready") }
+let overlay = Overlay()
+server.onAim = { value, report in
+  DispatchQueue.main.async {
+    if let status = overlay.update(value) { report(status) }
+  }
+}
 server.start()
 app.run()

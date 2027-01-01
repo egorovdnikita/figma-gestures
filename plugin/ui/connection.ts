@@ -1,3 +1,4 @@
+import { aimPacket } from './aim'
 import { authenticate, unbase64, type Control, type Sample } from '../../shared/camera'
 import { PLUGIN_WS_URL, receiver, encode } from '../../shared/protocol'
 import type { Command, State } from '../../shared/types'
@@ -40,6 +41,27 @@ export function connection(
     lastStamp = 0,
     live = false
   let awaitingMain = false
+  let aimStatus = 'нет указания'
+  let aimCount = 0
+  let visibleAim = false
+  function overlay(state?: State) {
+    const packet =
+      state && stage === 'ready' && state.map?.pointing && !document.hidden && document.hasFocus()
+        ? aimPacket(state, window, Date.now())
+        : undefined
+    if (!packet && !visibleAim) return
+    if (packet) aimCount++
+    visibleAim = !!packet
+    try {
+      write(packet ?? 'clearAim')
+    } catch {
+      fail('lost')
+    }
+  }
+  window.addEventListener('blur', () => overlay())
+  window.addEventListener('visibilitychange', () => {
+    if (document.hidden) overlay()
+  })
   const update = (next: Session['stage'], error?: Issue) => {
     stage = next
     onSession({ stage, error })
@@ -54,11 +76,14 @@ export function connection(
       try {
         write('stop')
       } catch {}
+    visibleAim = false
     socket = codec = undefined
     live = awaitingMain = false
     lastFrame = lastStamp = 0
     old?.close()
     send({ type: 'disconnect' })
+    aimCount = 0
+    aimStatus = 'нет указания'
     update('offline', error)
   }
   const fail = (error: Issue) => drop(error)
@@ -81,6 +106,7 @@ export function connection(
         return fail('lost')
       }
     }
+    overlay(s)
     onState(s)
   })
   function check() {
@@ -110,7 +136,7 @@ export function connection(
       if (socket !== c) return
       try {
         if (!codec) {
-          if (typeof event.data !== 'string' || !event.data.startsWith('gc2.')) return fail('version')
+          if (typeof event.data !== 'string' || !event.data.startsWith('gc3.')) return fail('version')
           codec = authenticate(key, event.data)
           c.send(codec.proof)
           return
@@ -125,6 +151,19 @@ export function connection(
           send({ type: 'connect' })
           update('standby')
           if (enable) start()
+          return
+        }
+        if (typeof m === 'string' && m.startsWith('aim') && stage === 'ready') {
+          aimStatus = (
+            {
+              aimShown: 'виден',
+              aimInactive: 'Figma в фоне',
+              aimWindow: 'нет окна',
+              aimBounds: 'границы окна',
+              aimScreen: 'нет экрана',
+              aimLate: 'задержка',
+            } as Record<string, string>
+          )[m]
           return
         }
         if (m === 'probe') {
@@ -178,6 +217,7 @@ export function connection(
   }
   function restart() {
     if (stage !== 'ready') return
+    overlay()
     send({ type: 'connect' })
     send({ type: 'paired' })
     update('calibration')
@@ -187,5 +227,13 @@ export function connection(
     connect()
   }
   window.addEventListener('pagehide', () => drop())
-  return { start, connect, disconnect, calibrated, restart, check }
+  return {
+    start,
+    connect,
+    disconnect,
+    calibrated,
+    restart,
+    check,
+    aimInfo: () => 'отправлено ' + aimCount + ' · указатель: ' + aimStatus,
+  }
 }

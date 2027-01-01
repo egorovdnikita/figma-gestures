@@ -265,6 +265,10 @@ function pairing() {
   button('connect').classList.toggle('primary', !waiting && !calibrating)
   if (calibrating) instruction()
 }
+let pointFrames = 0,
+  focusedPoints = 0,
+  aimFrames = 0,
+  targetFrames = 0
 function sample(s: Sample) {
   const now = performance.now()
   const allowPartial =
@@ -279,7 +283,26 @@ function sample(s: Sample) {
   const visible = [...observations, ...tracker.partials].sort((a, b) => a.hand.id - b.hand.id)
   const partial = tracker.partials.length > 0
   const hands = visible.map((o) => o.hand)
-  if (session.stage === 'ready') text('pairStats', pairs.observe(hands, tracker.overlap, now))
+  if (session.stage === 'ready') {
+    if (hands.length === 1 && hands[0].pose === 'point') {
+      pointFrames++
+      if (document.hasFocus() && state?.active) focusedPoints++
+    }
+    text(
+      'pairStats',
+      pairs.observe(hands, tracker.overlap, now) +
+        ' · палец ' +
+        pointFrames +
+        ' · в фокусе ' +
+        focusedPoints +
+        ' · холст ' +
+        aimFrames +
+        ' · на слое ' +
+        targetFrames +
+        ' · ' +
+        link.aimInfo(),
+    )
+  }
   const pinches = hands.filter((h) => h.pose === 'pinch').length
   handCount = hands.length
   gripCount = handCount
@@ -383,7 +406,7 @@ function controls({
   axis: selectedAxis,
   target,
 }: Pick<State, 'mode' | 'step' | 'axis' | 'target'>) {
-  const label = target.name || (autoStart ? 'Укажи на слой для выбора' : 'Выбери объект или включи навигацию')
+  const label = target.name || (autoStart ? 'Укажи на слой' : 'Выбери объект или включи навигацию')
   text('target', label)
   get('target').title = label
   text('layerType', types[target.type] || (target.type ? 'Слой' : ''))
@@ -450,7 +473,8 @@ function readout(s: State) {
   const move = moveShortcut(s)
   if (compact && selecting && map?.candidate) text('target', 'Под пальцем')
   const value = selecting
-    ? map?.candidate || (move ? 'Выбрано · ' + target.name : 'Укажи на объект')
+    ? (map?.candidate && map.ancestor ? map.ancestor + ' › ' + map.candidate : map?.candidate) ||
+      (move ? 'Выбрано · ' + target.name : 'Укажи на объект')
     : preview?.value || target.value || ''
   text(
     'previewTitle',
@@ -677,7 +701,10 @@ const link = connection(
     session = next
     demoMode = undefined
     if (next.stage === 'offline' || next.stage === 'standby') startOnReady = false
-    if (next.stage === 'request') startOnReady = true
+    if (next.stage === 'request') {
+      pointFrames = focusedPoints = aimFrames = targetFrames = 0
+      startOnReady = true
+    }
     if (next.stage === 'calibration' || next.stage === 'offline' || next.stage === 'standby') {
       autoStart = true
       resetHands()
@@ -694,8 +721,13 @@ const link = connection(
   (next) => {
     const firstReady = next.ready && !state?.ready
     state = next
+    if (next.map?.pointing) {
+      aimFrames++
+      if (next.map.candidateBox) targetFrames++
+    }
     if (firstReady && session.stage === 'ready') {
       if (!tracker.calibration.ready) tracker.calibration.useRange(next.range)
+      if (startOnReady && autoStart) resize(true)
       if (startOnReady) send({ type: !document.hidden && document.hasFocus() ? 'handsFree' : 'awaitFocus' })
       startOnReady = false
     }

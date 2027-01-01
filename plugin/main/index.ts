@@ -13,6 +13,7 @@ import {
   type Snapshot,
 } from './document'
 import { Canvas } from './canvas'
+import { aimViewport } from './aim'
 import { PaletteGesture, type Choice } from './palette'
 import { perform } from './commands'
 
@@ -54,6 +55,7 @@ let snap: Snapshot | undefined,
   zoom = 0,
   started = 0,
   noticeUntil = 0
+let dockOnStart = false
 let session: 'offline' | 'waiting' | 'paired' | 'ready' = 'offline'
 let fatal = false,
   uiLoaded = false
@@ -158,6 +160,7 @@ function render() {
     state.progress = menuHold.progress
     state.hint = 'Удержи ладонь и указательный палец для меню'
   }
+  if (state.map) state.map.viewport = !autoHint && !lastCommand ? aimViewport(state) : undefined
   figma.ui.postMessage(encode(++seq, state))
 }
 function stop() {
@@ -475,6 +478,7 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
     interrupt('Масштаб изменился. Повтори жест')
     return
   }
+  if (canvas.map) canvas.map.pointing = false
   if (commands(m)) return
   const edgeIds = m.edgeIds
   if (edgeIds?.length) {
@@ -714,6 +718,7 @@ async function handle(m: Command) {
       break
     case 'ready':
       if (session !== 'paired') return
+      dockOnStart = session === 'paired'
       session = 'ready'
       stop()
       state.ready = true
@@ -722,6 +727,15 @@ async function handle(m: Command) {
     case 'compact':
       const size = m.compact ? compactSize : panelSize
       figma.ui.resize(size.width, size.height)
+      if (m.compact && dockOnStart) {
+        dockOnStart = false
+        try {
+          const { bounds, zoom } = figma.viewport
+          figma.ui.reposition(bounds.x + 12 / zoom, bounds.y + 12 / zoom)
+        } catch {
+          /* Старые редакторы сохраняют прежнюю позицию. */
+        }
+      }
       return
     case 'awaitFocus':
     case 'focus':
