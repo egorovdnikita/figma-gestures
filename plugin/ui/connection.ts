@@ -1,15 +1,16 @@
 import { desktopPacket } from './desktop'
 import { aimPacket } from './aim'
-import { authenticate, unbase64, type Control, type Sample } from '../../shared/camera'
-import { PLUGIN_WS_URL, receiver, encode } from '../../shared/protocol'
+import { authenticate, base64, unbase64, type Control, type Sample } from '../../shared/camera'
+import { PLUGIN_WS_URL, receiver, encode, validCredential } from '../../shared/protocol'
 import type { Command, State } from '../../shared/types'
 
-declare const __INSTALLATION__: string
 let outbound = 0
 export function send(command: Command) {
   parent.postMessage({ pluginMessage: encode(++outbound, command) }, '*')
 }
 export type Issue =
+  | 'setup'
+  | 'wrongFile'
   | 'offline'
   | 'lost'
   | 'busy'
@@ -30,8 +31,10 @@ export function connection(
   onSession: (s: Session) => void,
   onState: (s: State) => void,
   onSample: (s: Sample) => void,
-  key = unbase64(__INSTALLATION__),
+  key?: Uint8Array,
 ) {
+  let restore = 0,
+    remember = false
   const fromMain = receiver('ui')
   let stage: Session['stage'] = 'connecting',
     socket: WebSocket | undefined,
@@ -48,6 +51,7 @@ export function connection(
     speechHint = value
     speechUntil = Date.now() + 4500
   }
+  let loadingSince = 0
   let awaitingMain = false
   let aimStatus = 'нет указания'
   let aimCount = 0,
@@ -134,7 +138,22 @@ export function connection(
       event.origin !== 'https://www.figma.com'
     )
       return
-    const s = fromMain(event.data?.pluginMessage)
+    const message = event.data?.pluginMessage
+    if (
+      restore &&
+      message &&
+      typeof message === 'object' &&
+      Object.keys(message).length === 2 &&
+      message.request === restore &&
+      'localCamera' in message
+    ) {
+      restore = 0
+      if (validCredential(message.localCamera)) key = unbase64(message.localCamera)
+      if (key) connect()
+      else update('offline', 'setup')
+      return
+    }
+    const s = fromMain(message)
     if (!s) return
     lastMain = performance.now()
     if (awaitingMain && live) {
@@ -160,6 +179,10 @@ export function connection(
     onState(s)
   })
   function check() {
+    if (restore && performance.now() - loadingSince >= 3200) {
+      restore = 0
+      update('offline', 'setup')
+    }
     if (!socket) return
     const now = performance.now()
     if (now - lastProbe > 3800) return fail(live ? 'delayed' : 'offline')
@@ -167,7 +190,24 @@ export function connection(
     if ((stage === 'calibration' || stage === 'ready') && now - lastFrame > 3300) return fail('stalled')
   }
   window.setInterval(check, 400)
+  function pair(data: Uint8Array) {
+    if (socket || stage !== 'offline') return
+    if (data.length !== 32) return update('offline', 'wrongFile')
+    key = data
+    remember = true
+    connect()
+  }
   function connect(enable = false) {
+    if (!key) {
+      if (!restore) {
+        loadingSince = performance.now()
+        restore = crypto.getRandomValues(new Uint32Array(1))[0] || 1
+        send({ type: 'loadCamera', request: restore })
+      }
+      return
+    }
+    const local = key,
+      remembering = remember
     if (socket) return
     update('connecting')
     lastProbe = lastMain = performance.now()
@@ -187,7 +227,7 @@ export function connection(
       try {
         if (!codec) {
           if (typeof event.data !== 'string' || !event.data.startsWith('gc4.')) return fail('version')
-          codec = authenticate(key, event.data)
+          codec = authenticate(local, event.data)
           c.send(codec.proof)
           return
         }
@@ -199,8 +239,12 @@ export function connection(
           lastProbe = lastMain = performance.now()
           live = true
           send({ type: 'connect' })
+          if (remember) {
+            remember = false
+            send({ type: 'saveCamera', credential: base64(local) })
+          }
           update('standby')
-          if (enable) start()
+          if (enable && !remembering) start()
           return
         }
         if (typeof m === 'string' && m.startsWith('aim') && (stage === 'ready' || stage === 'calibration')) {
@@ -307,6 +351,7 @@ export function connection(
   window.addEventListener('pagehide', () => drop())
   return {
     start,
+    pair,
     connect,
     disconnect,
     calibrated,

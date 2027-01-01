@@ -102,12 +102,20 @@ function validPalette(p: Obj) {
     (p.upper === undefined || typeof p.upper === 'boolean')
   )
 }
+export function validCredential(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length === 44 && /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value)
+  )
+}
 function valid(dest: keyof Routes, b: Obj): boolean {
   const plain = (...names: string[]) => exact(b, 'type') && names.includes(b.type)
   switch (dest) {
     case 'main':
       return (
+        (b.type === 'loadCamera' && exact(b, 'type request') && id(b.request)) ||
+        (b.type === 'saveCamera' && exact(b, 'type credential') && validCredential(b.credential)) ||
         plain(
+          'cameraGuide',
           'listen',
           'mute',
           'connect',

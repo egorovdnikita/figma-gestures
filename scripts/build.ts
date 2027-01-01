@@ -1,7 +1,6 @@
 import { build as bundle } from 'esbuild'
 import { chmod, mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { PLUGIN_WS_URL } from '../shared/protocol'
-import { installationKey } from './local'
 
 const dir = 'dist/plugin/'
 await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -14,7 +13,11 @@ const manifest = {
   documentAccess: 'dynamic-page',
   main: 'code.js',
   ui: 'ui.html',
-  networkAccess: { allowedDomains: ['none'], devAllowedDomains: [PLUGIN_WS_URL] },
+  networkAccess: {
+    allowedDomains: [PLUGIN_WS_URL],
+    reasoning:
+      'Only the local Gesture Controls Camera helper on this Mac. Hand tracking, optional on-device speech and the overlay run locally. No remote services.',
+  },
 }
 async function js(file: string, target: string) {
   const build = await bundle({
@@ -26,7 +29,6 @@ async function js(file: string, target: string) {
     charset: 'utf8',
     legalComments: 'none',
     minify: true,
-    define: file.includes('/ui/') ? { __INSTALLATION__: JSON.stringify(installationKey()) } : {},
   })
   return build.outputFiles![0].text
 }
@@ -38,7 +40,21 @@ for (const name of ['open', 'pinch', 'point', 'fist', 'thumb', 'two']) {
   const data = await readFile('assets/gestures/' + name + '.png')
   tokens += '[data-pose="' + name + '"]{--hand:url(data:image/png;base64,' + data.toString('base64') + ')}'
 }
+const icon = (await readFile('docs/assets/plugin-icon.png')).toString('base64')
+const licenses = await Promise.all(
+  ['ciphers', 'hashes'].map((name) => readFile('node_modules/@noble/' + name + '/LICENSE', 'utf8')),
+)
+const credits = [
+  'Solar icons by 480 Design via Box UI, CC BY 4.0. Color and orientation adapted.',
+  'https://www.figma.com/community/file/1166831539721848736',
+  'https://creativecommons.org/licenses/by/4.0/',
+  ...new Set(licenses),
+].join('\n')
 const html = (await readFile('plugin/ui/index.html', 'utf8'))
+  .replace(
+    '<!--ICON-->',
+    () => '<!--' + credits + '-->' + '<link rel="icon" href="data:image/png;base64,' + icon + '">',
+  )
   .replace('<!--STYLE-->', () => '<style>' + css + tokens + '</style>')
   .replace('<!--SCRIPT-->', () => '<script>' + ui + '</script>')
 if (!html.includes(ui) || !html.includes(css) || ui.includes('</script>'))

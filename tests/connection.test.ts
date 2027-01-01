@@ -14,7 +14,7 @@ const bundle = build({
   format: 'iife',
   globalName: 'panel',
 })
-async function setup(hasFocus = true) {
+async function setup(hasFocus = true, provisioned = true) {
   let now = 10000,
     seq = 0
   const main = receiver('main')
@@ -91,10 +91,12 @@ async function setup(hasFocus = true) {
     setInterval: (cb: Function) => (callbacks.interval = cb),
     addEventListener: (s: string, cb: Function) => (callbacks[s] = cb),
   }
+  let request = 0
   const parent = {
     postMessage: ({ pluginMessage }: any) => {
       const v = main(pluginMessage)
       assert.ok(v)
+      if (v.type === 'loadCamera') request = v.request
       events.push(v.type)
     },
   }
@@ -124,7 +126,7 @@ async function setup(hasFocus = true) {
     (s: Session) => sessions.push(s),
     () => {},
     (s: Sample) => samples.push(s),
-    key,
+    provisioned ? key : undefined,
   )
   const update = (patch: Partial<State> = {}) => {
     const s: State = {
@@ -145,6 +147,9 @@ async function setup(hasFocus = true) {
   link.connect()
   return {
     link,
+    key,
+    restore: (localCamera: string | null) =>
+      callbacks.message({ source: null, data: { pluginMessage: { request, localCamera } } }),
     callbacks,
     get socket() {
       return data
@@ -373,4 +378,43 @@ test('Микрофон · только явный запрос, шифрован
   assert.equal(h.commands.at(-1), 'mute')
   h.socket.emit('speech:1700000000000:Отступы 16')
   assert.equal(h.events.filter((x) => x === 'speech').length, 1)
+})
+
+test('Community · подключение на новом Mac требует проверки помощника и не запускает камеру', async () => {
+  const h = await setup(true, false)
+  assert.deepEqual(h.events, ['loadCamera'])
+  assert.ok(!Boolean(h.socket))
+  h.restore(null)
+  assert.equal(h.session.error, 'setup')
+  h.link.pair(new Uint8Array(5))
+  assert.equal(h.session.error, 'wrongFile')
+  h.link.pair(h.key)
+  assert.deepEqual(h.events, ['loadCamera'])
+  h.socket.authenticate()
+  assert.deepEqual(h.events, ['loadCamera', 'connect', 'saveCamera'])
+  assert.equal(h.session.stage, 'standby')
+  assert.deepEqual(h.commands, [])
+  h.link.start()
+  assert.deepEqual(h.commands, ['start'])
+})
+
+test('Community · повторный запуск восстанавливает только локальное подключение', async () => {
+  const h = await setup(true, false)
+  h.restore(h.key.toString('base64'))
+  h.socket.authenticate()
+  h.restore(null)
+  assert.deepEqual(h.events, ['loadCamera', 'connect'])
+  assert.equal(h.session.stage, 'standby')
+  assert.deepEqual(h.commands, [])
+})
+
+test('Community · разрыв до проверки помощника не сохраняет файл', async () => {
+  const h = await setup(true, false)
+  h.restore(null)
+  h.link.pair(h.key)
+  h.socket.onmessage({ data: 'gc4.' + h.socket.hello })
+  h.socket.onclose()
+  assert.equal(h.session.error, 'trust')
+  assert.ok(!h.events.includes('saveCamera'))
+  assert.deepEqual(h.commands, [])
 })

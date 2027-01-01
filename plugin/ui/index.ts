@@ -101,6 +101,11 @@ function status(label: string, tone = '') {
 }
 
 const errors: Record<Issue, [string, string]> = {
+  setup: [
+    'Подключи помощник на Mac',
+    'Установи Gesture Controls Camera. Один раз выбери его файл installation.key. Не отправляй этот файл другим людям.',
+  ],
+  wrongFile: ['Нужен файл installation.key', 'Выбери файл, созданный помощником на этом Mac.'],
   offline: ['Помощник не запущен', 'Открой Gesture Controls Camera в папке «Программы» своего пользователя.'],
   main: ['Figma не отвечает', 'Перезапусти Gesture Controls в этом файле.'],
   lost: ['Связь потеряна', 'Подключи камеру заново. Управление останется на паузе.'],
@@ -115,7 +120,7 @@ const errors: Record<Issue, [string, string]> = {
   ],
   version: ['Несовместимая версия', 'Обнови помощника и плагин из одной сборки.'],
   occupied: ['Помощник занят', 'Отключи камеру в другой панели Gesture Controls.'],
-  trust: ['Не удалось проверить подключение', 'Обнови локальную установку Gesture Controls.'],
+  trust: ['Другой ключ подключения', 'Выбери installation.key от помощника на этом Mac.'],
 }
 let tracker = new Tracker()
 const view = handView(get('hands') as HTMLCanvasElement)
@@ -220,6 +225,7 @@ function instruction() {
 }
 function pairing() {
   const { stage, error } = session
+  const setup = error === 'setup' || error === 'wrongFile' || error === 'trust'
   const calibrating = stage === 'calibration'
   const waiting = stage === 'permission' || stage === 'request'
   const connecting = stage === 'connecting' || stage === 'ready'
@@ -236,7 +242,9 @@ function pairing() {
         ]
   status(
     error
-      ? 'Нет связи'
+      ? error === 'setup'
+        ? 'Первый запуск'
+        : 'Нет связи'
       : calibrating
         ? 'Калибровка'
         : connecting
@@ -267,7 +275,19 @@ function pairing() {
     }
     showGuide('none', example, demo)
   }
-  text('connect', waiting ? 'Отменить' : calibrating ? 'Отключить' : error ? 'Повторить' : 'Включить камеру')
+  get('cameraGuide').hidden = !setup && error !== 'offline'
+  text(
+    'connect',
+    setup
+      ? 'Выбрать файл'
+      : waiting
+        ? 'Отменить'
+        : calibrating
+          ? 'Отключить'
+          : error
+            ? 'Повторить'
+            : 'Включить камеру',
+  )
   button('connect').disabled = connecting
   button('connect').classList.toggle('primary', !waiting && !calibrating)
   if (calibrating) instruction()
@@ -863,9 +883,26 @@ moveButton.onclick = (event) => {
   send({ type: 'moveSelection', token, step: steps.move })
   document.body.focus()
 }
+button('cameraGuide').onclick = (e) => {
+  if (e.isTrusted) send({ type: 'cameraGuide' })
+}
+const cameraFile = get('cameraFile') as HTMLInputElement
+cameraFile.onchange = async () => {
+  const file = cameraFile.files?.[0]
+  cameraFile.value = ''
+  if (!file) return
+  if (file.name !== 'installation.key' || file.size !== 32) return link.pair(new Uint8Array())
+  try {
+    link.pair(new Uint8Array(await file.arrayBuffer()))
+  } catch {
+    link.pair(new Uint8Array())
+  }
+}
 button('connect').onclick = (event) => {
   if (!event.isTrusted || document.hidden) return
   document.body.focus()
+  if (session.error === 'setup' || session.error === 'wrongFile' || session.error === 'trust')
+    return cameraFile.click()
   if (session.stage === 'standby' || session.stage === 'offline') link.start()
   else link.disconnect()
 }

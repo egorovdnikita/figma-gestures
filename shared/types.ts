@@ -53,6 +53,9 @@ export const occlusionGraceMs = 1200
 export type Frame = { hands: Hand[]; time: number }
 export type PinchRange = [number, number]
 export type Command =
+  | { type: 'cameraGuide' }
+  | { type: 'loadCamera'; request: number }
+  | { type: 'saveCamera'; credential: string }
   | {
       type:
         | 'listen'

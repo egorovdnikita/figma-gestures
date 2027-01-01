@@ -1,4 +1,4 @@
-import { receiver, encode, validRange } from '../../shared/protocol'
+import { receiver, encode, validRange, validCredential } from '../../shared/protocol'
 import {
   edgeGraceMs,
   occlusionGraceMs,
@@ -71,6 +71,8 @@ let snap: Snapshot | undefined,
 let session: 'offline' | 'waiting' | 'paired' | 'ready' = 'offline'
 let fatal = false,
   uiLoaded = false
+const cameraKey = 'camera-local-v1'
+let requestedCamera = false
 const rangeKey = 'pinch-range-v1'
 // Камера и управление не зависят от доступности локальных настроек.
 if (figma.clientStorage) {
@@ -1022,6 +1024,28 @@ async function handle(m: Command) {
   if (fatal) return
   uiLoaded = true
   switch (m.type) {
+    case 'cameraGuide':
+      if (!state.ready)
+        figma.openExternal('https://github.com/egorovdnikita/figma-gestures/blob/main/docs/camera.md')
+      return
+    case 'loadCamera': {
+      if (requestedCamera || session !== 'offline') return
+      requestedCamera = true
+      const value = await figma.clientStorage.getAsync(cameraKey).catch(() => undefined)
+      // Ответ только на запрос своей панели. Ключ не входит в состояние документа и в кадры.
+      if (session === 'offline')
+        figma.ui.postMessage({ request: m.request, localCamera: validCredential(value) ? value : null })
+      return
+    }
+    case 'saveCamera':
+      if (requestedCamera && session === 'waiting') {
+        await figma.clientStorage
+          .setAsync(cameraKey, m.credential)
+          .catch(() =>
+            figma.notify('Figma не сохранила подключение. При следующем запуске выбери файл ещё раз.'),
+          )
+      }
+      return
     case 'connect':
     case 'disconnect':
       session = m.type === 'connect' ? 'waiting' : 'offline'
