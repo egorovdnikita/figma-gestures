@@ -15,7 +15,9 @@ import {
 import { addDelta } from './geometry'
 import { Canvas } from './canvas'
 
-figma.showUI(__html__, { width: 328, height: 480, themeColors: true })
+const panelSize = { width: 448, height: 704 }
+const compactSize = { width: 384, height: 208 }
+figma.showUI(__html__, { ...panelSize, themeColors: true })
 const read = receiver('main'),
   gesture = new Gesture(),
   canvas = new Canvas()
@@ -536,7 +538,8 @@ async function handle(m: Command) {
       refresh()
       break
     case 'compact':
-      figma.ui.resize(328, m.compact ? 128 : 480)
+      const size = m.compact ? compactSize : panelSize
+      figma.ui.resize(size.width, size.height)
       return
     case 'awaitFocus':
     case 'focus':

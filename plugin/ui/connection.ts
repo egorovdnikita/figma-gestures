@@ -8,7 +8,18 @@ export function send(command: Command) {
   parent.postMessage({ pluginMessage: encode(++outbound, command) }, '*')
 }
 export type Issue =
-  'offline' | 'lost' | 'busy' | 'missing' | 'denied' | 'version' | 'occupied' | 'trust' | 'main' | 'stalled' | 'invalid' | 'delayed'
+  | 'offline'
+  | 'lost'
+  | 'busy'
+  | 'missing'
+  | 'denied'
+  | 'version'
+  | 'occupied'
+  | 'trust'
+  | 'main'
+  | 'stalled'
+  | 'invalid'
+  | 'delayed'
 export type Session = {
   stage: 'connecting' | 'standby' | 'request' | 'permission' | 'calibration' | 'ready' | 'offline'
   error?: Issue
@@ -27,8 +38,7 @@ export function connection(
     lastProbe = 0,
     lastFrame = 0,
     lastStamp = 0,
-    live = false,
-    visible = false
+    live = false
   let awaitingMain = false
   const update = (next: Session['stage'], error?: Issue) => {
     stage = next
@@ -45,7 +55,7 @@ export function connection(
         write('stop')
       } catch {}
     socket = codec = undefined
-    visible = live = awaitingMain = false
+    live = awaitingMain = false
     lastFrame = lastStamp = 0
     old?.close()
     send({ type: 'disconnect' })
@@ -139,7 +149,8 @@ export function connection(
         if (m.time <= lastStamp || age > 200 || age < -50) return
         lastStamp = m.time
         lastFrame = performance.now()
-        if (!visible) delete m.jpeg
+        // Панель работает только с точками, в том числе при калибровке.
+        delete m.jpeg
         onSample(m)
       } catch {
         return fail(live ? 'invalid' : 'trust')
@@ -159,18 +170,8 @@ export function connection(
       fail('lost')
     }
   }
-  function show(value: boolean) {
-    if (!live || visible === value || !['calibration', 'ready'].includes(stage)) return
-    visible = value
-    try {
-      write(value ? 'show' : 'hide')
-    } catch {
-      fail('lost')
-    }
-  }
   function calibrated() {
     if (stage !== 'calibration') return
-    show(false)
     if (!live) return
     send({ type: 'ready' })
     update('ready')
@@ -186,5 +187,5 @@ export function connection(
     connect()
   }
   window.addEventListener('pagehide', () => drop())
-  return { start, connect, disconnect, show, calibrated, restart, check }
+  return { start, connect, disconnect, calibrated, restart, check }
 }

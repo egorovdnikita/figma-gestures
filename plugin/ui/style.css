@@ -11,7 +11,7 @@
   --ok: var(--figma-color-icon-success, #188643);
   --warning: var(--figma-color-icon-warning, #bf6a08);
   font:
-    12px/16px Inter,
+    13px/18px Inter,
     -apple-system,
     BlinkMacSystemFont,
     sans-serif;
@@ -52,15 +52,13 @@ body {
 header,
 main,
 footer {
-  padding: 12px;
-}
-header {
-  border-bottom: 1px solid var(--border);
+  padding: 8px 16px;
 }
 main {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding: 0 16px 12px;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -71,6 +69,7 @@ section {
 }
 footer {
   border-top: 1px solid var(--border);
+  padding-block: 10px;
   position: relative;
 }
 .row {
@@ -105,7 +104,7 @@ p {
 }
 strong {
   font:
-    500 13px/20px Inter,
+    600 13px/18px Inter,
     -apple-system,
     sans-serif;
 }
@@ -199,288 +198,9 @@ svg:not(#diagram) {
 #status[data-tone='wait'] i {
   background: var(--warning);
 }
-#target {
-  flex: 1;
+#statusText {
+  font-size: 14px;
 }
-#layerType {
-  flex: none;
-}
-#mode {
-  flex: 1;
-}
-#step {
-  width: 104px;
-}
-#diagram {
-  width: 100%;
-  height: 104px;
-  flex: none;
-}
-.selecting #diagram {
-  height: 84px;
-}
-.pad #diagram {
-  height: 66px;
-}
-.readout {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-#order:empty,
-#value:empty,
-#hint:empty,
-.summary {
-  display: none;
-}
-#value.long {
-  font-size: 13px;
-  line-height: 20px;
-}
-#value.candidate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#hint {
-  color: var(--text);
-}
-footer button {
-  flex: 1;
-  padding-inline: 4px;
-}
-#actions.with-move #toggle {
-  flex: 0 0 96px;
-}
-#moveSelection {
-  padding-inline: 10px;
-}
-#progress {
-  position: absolute;
-  inset: -2px 12px auto;
-  height: 3px;
-  background: var(--secondary);
-}
-#progress div {
-  height: 100%;
-  transform-origin: left;
-  background: var(--accent);
-}
-
-.compact {
-  padding: 12px;
-  gap: 8px;
-}
-.compact header,
-.compact footer {
-  padding: 0;
-  border: 0;
-}
-.compact #compact svg {
-  transform: rotate(180deg);
-}
-.compact main {
-  display: none;
-}
-.compact .summary {
-  display: flex;
-  height: 24px;
-}
-.compact #summaryValue {
-  font-size: 13px;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.compact #tool {
-  flex: none;
-}
-.compact #progress {
-  inset: -6px 0 auto;
-}
-.compact #summaryValue.dense {
-  font-size: 11px;
-  line-height: 12px;
-  white-space: normal;
-  text-align: right;
-  overflow-wrap: anywhere;
-  max-height: 24px;
-}
-
-#pair {
-  gap: 12px;
-}
-#pairTitle {
-  font-size: 16px;
-  line-height: 22px;
-}
-#pair p {
-  font-size: 13px;
-  line-height: 18px;
-}
-#moveGuide {
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-  margin-top: 12px;
-}
-#moveGuide p {
-  margin: 4px 0 12px;
-}
-#moveGuide .row > div {
-  min-width: 0;
-  flex: 1;
-  text-align: center;
-  font-size: 11px;
-}
-#moveGuide canvas {
-  display: block;
-  width: 100%;
-  height: 60px;
-  object-fit: cover;
-  background: #101010;
-  border-radius: 7px;
-  margin-bottom: 6px;
-}
-#camera {
-  position: relative;
-  overflow: hidden;
-  background: #121212;
-  isolation: isolate;
-  width: 304px;
-  height: 171px;
-  border-radius: 8px;
-}
-#video,
-#hands {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-#video {
-  transform: scaleX(-1);
-  opacity: 0.73;
-}
-#noHand {
-  position: absolute;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #000b;
-  color: #fff;
-  border-radius: 6px;
-  padding: 4px 8px;
-  white-space: nowrap;
-}
-#hold {
-  width: 100%;
-  height: 5px;
-  appearance: none;
-  border: none;
-}
-#hold::-webkit-progress-bar {
-  background: var(--secondary);
-}
-#hold::-webkit-progress-value {
-  background: var(--accent);
-}
-#instruction {
-  font-size: 15px;
-  line-height: 21px;
-}
-#cameraBar {
-  margin-top: auto;
-}
-#cameraBar button {
-  height: 26px;
-  flex: 1;
-}
-body.ready main {
-  gap: 8px;
-}
-body.ready #diagram {
-  height: 78px;
-}
-body.ready.pad #diagram {
-  height: 50px;
-}
-body.ready.selecting #diagram {
-  height: 60px;
-}
-body.ready.watching #step,
-body.ready.watching #axis,
-body.ready.watching #order,
-body.ready.watching #previewTitle {
-  display: none;
-}
-body.ready.watching .controls .stack {
-  display: none;
-}
-body.ready.watching .controls {
-  padding-bottom: 0;
-  border: 0;
-}
-body.ready.watching #tools {
-  display: grid;
-  grid-template-columns: 86px 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  row-gap: 3px;
-}
-body.ready.watching #tools > .row {
-  display: none;
-}
-body.ready.watching #diagram {
-  height: 62px;
-  grid-row: 1/3;
-  align-self: center;
-}
-body.ready.watching #value {
-  font-size: 15px;
-  line-height: 19px;
-}
-body.ready.watching #value.long {
-  font-size: 13px;
-  line-height: 17px;
-  text-wrap: balance;
-}
-body.ready.watching #hint {
-  font-size: 11px;
-  line-height: 14px;
-}
-body.ready.watching #diagram[hidden] ~ * {
-  grid-column: 1/-1;
-}
-body.ready.watching .readout {
-  min-width: 0;
-}
-body.ready.watching #layerType {
-  max-width: 130px;
-  overflow: hidden;
-}
-
-.hands-free .controls .stack,
-.watching #automatic {
-  display: none;
-}
-#automatic {
-  display: grid;
-  grid-template-columns: 1fr 1.22fr;
-  gap: 4px 8px;
-  font-size: 11px;
-  line-height: 15px;
-}
-#automatic .zones {
-  grid-column: 1/-1;
-  border-top: 1px solid var(--border);
-  padding-top: 5px;
-}
-body.ready.hands-free:not(.watching) #diagram {
-  height: 60px;
-}
-
 #pairStats {
   position: absolute;
   width: 1px;
@@ -489,20 +209,442 @@ body.ready.hands-free:not(.watching) #diagram {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.hands-free.selecting #automatic,
-.hands-free.pad #automatic span:not(.zones) {
+#stageView {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  --inset: 0%;
+  background: #101720;
+  border-radius: 12px;
+  overflow: hidden;
+}
+#camera {
+  position: relative;
+  aspect-ratio: 16/9;
+  isolation: isolate;
+  background:
+    radial-gradient(circle, #344150 0.85px, transparent 1px) center/18px 18px,
+    radial-gradient(ellipse at 50% 45%, #1b2b3c, #10161f 90%);
+}
+#hands,
+#demo,
+#noHand {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#hands,
+#demo {
+  z-index: 1;
+}
+#cameraInfo {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  border-radius: 6px;
+  background: #0a1019d9;
+  color: #d6e5f7;
+  z-index: 2;
+}
+#cameraInfo:empty,
+#order:empty,
+#value:empty,
+#hint:empty {
   display: none;
 }
-.hands-free.pad #automatic .zones {
-  border: 0;
-  padding-top: 0;
+#noHand {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
 }
-body.ready.hands-free.selecting:not(.watching) #diagram {
-  height: 144px;
+#noHand span {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 1px dashed #87bdfe90;
+  box-shadow: 0 0 0 9px #60a5fa0c;
+  display: grid;
+  place-items: center;
 }
-body.ready.hands-free:not(.watching) #tools {
-  gap: 5px;
+#noHand span:before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #83baff;
 }
-.hands-free #hint {
+#emptyLabel {
+  color: #b8cce4;
+  font-weight: 500;
+}
+#boundaries {
+  position: absolute;
+  inset: 0 var(--inset);
+}
+#boundaries i {
+  position: absolute;
+  left: 36%;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed #84a9c143;
+}
+#boundaries i + i {
+  left: 64%;
+}
+#zones {
+  display: grid;
+  grid-template-columns: 36fr 28fr 36fr;
+  margin-inline: var(--inset);
+  border-top: 1px solid #ffffff14;
+  text-align: center;
+}
+#zones span {
+  font-size: 11px;
+  line-height: 25px;
+  color: #adbfd5;
+}
+#zones .current {
+  background: #17477b;
+  color: white;
+  font-weight: 600;
+}
+#coach {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+}
+#coach strong {
+  font-size: 14px;
+  line-height: 20px;
+}
+#hint {
+  font-size: 13px;
+  line-height: 17px;
+  margin-top: 2px;
+}
+#example,
+#calPose {
+  flex: none;
+  width: 78px;
+  height: 60px;
+  color: var(--illustration);
+  background: var(--tint);
+  border-radius: 9px;
+}
+:root {
+  --illustration: #126fcd;
+  --tint: #eaf4ff;
+}
+.figma-dark {
+  --illustration: #88c6ff;
+  --tint: #2d4054;
+}
+#tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 8px 0;
+  border-block: 1px solid var(--border);
+}
+#diagram {
+  width: 106px;
+  height: 58px;
+  flex: none;
+}
+.selecting #diagram {
+  width: 188px;
+  height: 82px;
+}
+.readout {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+}
+#layer {
+  justify-content: flex-start;
+}
+#layerType,
+#order,
+#guideNote {
+  font-size: 11px;
   line-height: 15px;
+  flex: none;
+}
+#target {
+  font-size: 13px;
+}
+#result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+#previewTitle {
+  font-size: 12px;
+  line-height: 16px;
+}
+#value {
+  font-weight: 600;
+  font-size: 17px;
+  line-height: 21px;
+}
+#value.long {
+  font-size: 14px;
+  line-height: 18px;
+}
+#value.candidate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+#parent {
+  align-self: start;
+  font-size: 12px;
+  height: 26px;
+}
+#automatic {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-block: auto;
+}
+#guide {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  gap: 3px;
+}
+#guide > div {
+  display: grid;
+  grid-template-columns: 40px auto;
+  align-items: center;
+  column-gap: 3px;
+  border-radius: 8px;
+  padding: 2px 3px;
+  height: 42px;
+}
+#guide canvas {
+  grid-row: 1/3;
+  width: 40px;
+  height: 38px;
+  color: var(--illustration);
+}
+#guide b {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  align-self: end;
+}
+#guide span {
+  font-size: 11px;
+  line-height: 15px;
+  align-self: start;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+#guide .current {
+  background: var(--tint);
+  color: var(--illustration);
+}
+#guide .dim {
+  opacity: 0.48;
+}
+#pair {
+  gap: 6px;
+  margin-block: auto;
+}
+#pairTitle {
+  font-size: 19px;
+  line-height: 25px;
+  letter-spacing: -0.3px;
+}
+#pair p {
+  max-width: 390px;
+  line-height: 20px;
+}
+#calibration {
+  gap: 18px;
+  margin: auto 0;
+}
+#calPose {
+  width: 132px;
+  height: 116px;
+}
+#instruction {
+  flex: 1;
+  font-size: 16px;
+  line-height: 22px;
+}
+#hold {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+#manual select,
+#cameraBar button,
+footer button {
+  flex: 1;
+}
+#manual #step {
+  flex: 0 0 126px;
+}
+.controls {
+  padding: 0;
+  border: 0;
+}
+#cameraBar {
+  margin-top: auto;
+}
+footer button {
+  height: 36px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+#actions.with-move #toggle {
+  flex: 0 0 110px;
+}
+#moveSelection {
+  padding-inline: 10px;
+}
+#progress {
+  position: absolute;
+  inset: -2px 16px auto;
+  height: 3px;
+  background: var(--secondary);
+}
+#progress div {
+  height: 100%;
+  transform-origin: left;
+  background: var(--accent);
+}
+.compact #compact svg {
+  transform: rotate(180deg);
+}
+.compact header {
+  padding: 4px 12px;
+}
+.compact main {
+  display: grid;
+  grid-template-columns: 176px 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 6px 12px;
+  padding: 0 12px 8px;
+  align-items: center;
+}
+.compact #stageView {
+  grid-column: 1;
+  grid-row: 1/3;
+  border-radius: 8px;
+}
+.compact #cameraInfo,
+.compact #noHand span,
+.compact #automatic,
+.compact #cameraBar,
+.compact .controls,
+.compact #diagram,
+.compact #example,
+.compact #layerType,
+.compact #previewTitle,
+.compact #order,
+.compact #parent,
+.compact #cue {
+  display: none;
+}
+.compact #coach,
+.compact #tools {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  grid-column: 2;
+}
+.compact #tools {
+  grid-row: 1;
+}
+.compact #hint {
+  font-size: 11px;
+  line-height: 14px;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.compact #value {
+  font-size: 14px;
+  line-height: 17px;
+}
+.compact #value.long {
+  font-size: 12px;
+  line-height: 15px;
+  text-wrap: balance;
+}
+.compact footer {
+  padding: 8px 12px;
+}
+.compact footer button {
+  height: 32px;
+}
+.compact #moveSelection {
+  font-size: 12px;
+}
+
+.selecting.ready #automatic > .row {
+  display: none;
+}
+#previewTitle:empty {
+  display: none;
+}
+#tools:has(#value.long) #layer {
+  gap: 6px;
+}
+#value.long {
+  text-wrap: balance;
+}
+#order {
+  overflow-wrap: anywhere;
+}
+.compact #hint:empty {
+  display: none;
+}
+#automatic {
+  min-height: min-content;
+}
+#guide .current span {
+  color: var(--text);
+}
+#cameraBar:not([hidden]) {
+  margin-top: 2px;
+}
+#stageView {
+  align-self: stretch;
+}
+.compact #stageView {
+  align-self: center;
+}
+
+#guide [role='button'] {
+  cursor: help;
+}
+#guide [role='button']:focus-visible {
+  outline: 2px solid var(--focus);
+}
+#pair {
+  min-height: 92px;
+  justify-content: center;
+}
+body:not(.ready) #guide > div {
+  height: 50px;
+}
+body:not(.ready) #guide canvas {
+  height: 42px;
 }

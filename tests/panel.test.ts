@@ -137,3 +137,48 @@ test('С повреждённым профилем камера доступна
     assert.deepEqual(cal.pinchRange, [0.25, 0.4])
   }
 })
+
+test('Размер панели с постоянной схемой кистей при запуске, сворачивании и возврате', async () => {
+  const { host } = await import('./host')
+  const h = await host(() => 1000)
+  h.send({ type: 'compact', compact: true })
+  h.send({ type: 'compact', compact: false })
+  assert.deepEqual(h.sizes, [
+    [448, 704],
+    [384, 208],
+    [448, 704],
+  ])
+  assert.equal(h.commits, 0)
+})
+test('Памятка покрывает девять режимов, подсказка меняется после захвата и при потере кисти', async () => {
+  const { guide, cueFor, examples, calibrationPoses } = await import('../plugin/ui/guide')
+  const { modes } = await import('../shared/types')
+  assert.deepEqual(Object.keys(guide), modes)
+  for (const mode of modes) assert.ok(examples[mode] && guide[mode][2])
+  assert.equal(calibrationPoses.length, 5)
+  const s: State = {
+    type: 'state',
+    mode: 'move',
+    active: true,
+    handsFree: true,
+    ready: true,
+    tracking: true,
+    progress: 0,
+    step: 1,
+    axis: 'all',
+    target: { type: 'FRAME', name: 'Card' },
+    hint: '',
+  }
+  const cue = () => cueFor(s, 1, false, false, true)[0]
+  assert.equal(cue(), 'pinch')
+  s.preview = { changed: true, value: 'ΔX +4' }
+  assert.equal(cue(), 'move')
+  assert.equal(cueFor(s, 2, true, false, true)[0], 'apart')
+  s.mode = 'gap'
+  s.hint = 'Раскрой ладонь для записи'
+  assert.equal(cue(), 'open')
+  s.tracking = false
+  assert.equal(cue(), 'two')
+  s.active = false
+  assert.equal(cueFor(s, 1, false, false, true)[1], 'Управление приостановлено')
+})

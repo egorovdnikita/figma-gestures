@@ -28,21 +28,55 @@
     </header>
 
     <main>
+      <section id="stageView">
+        <div id="camera">
+          <canvas id="hands" width="832" height="468" aria-label="Зеркальная схема кистей"></canvas>
+          <canvas id="demo" aria-hidden="true" hidden></canvas>
+          <span id="cameraInfo"></span>
+          <div id="noHand" hidden><span></span><strong id="emptyLabel">Покажи ладонь</strong></div>
+          <div id="boundaries" hidden><i></i><i></i></div>
+        </div>
+        <div id="zones" hidden><span>Интервал</span><span>Отступы</span><span>Радиус</span></div>
+      </section>
+      <section id="pair" class="stack">
+        <strong id="pairTitle">Управление жестами</strong>
+        <p id="help"></p>
+      </section>
+      <section id="calibration" class="stack" hidden>
+        <div class="row"><strong id="stage"></strong><button id="reset">Начать заново</button></div>
+        <progress id="hold" max="1" value="0" aria-label="Удержание позы"></progress>
+        <div class="row">
+          <canvas id="calPose" aria-hidden="true"></canvas><strong id="instruction" role="status"></strong>
+        </div>
+      </section>
+      <section id="coach" hidden>
+        <canvas id="example" aria-hidden="true"></canvas>
+        <div>
+          <strong id="cue"></strong>
+          <p id="hint"></p>
+        </div>
+      </section>
+      <section id="tools" hidden>
+        <svg id="diagram" role="img" aria-label="Предпросмотр" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="readout">
+          <div class="row" id="layer">
+            <svg id="lock" viewBox="0 0 16 16" aria-label="Заблокировано" hidden>
+              <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
+              <path d="M5.5 7V4.5a2.5 2.5 0 1 1 5 0V7M8 10v1" />
+            </svg>
+            <strong class="truncate" id="target"></strong>
+            <span id="layerType"></span>
+          </div>
+          <div id="result"><span id="previewTitle"></span><output id="value"></output></div>
+          <span id="order"></span>
+          <button id="parent" hidden>Выбрать родителя</button>
+        </div>
+      </section>
+      <section id="automatic" hidden>
+        <div class="row"><strong>Жесты</strong><span id="guideNote">Кулак · пауза</span></div>
+        <div id="guide"></div>
+      </section>
       <section class="controls" hidden>
-        <div id="layer" class="row">
-          <svg id="lock" viewBox="0 0 16 16" role="img" aria-label="Заблокировано" hidden>
-            <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
-            <path d="M5.5 7V4.5a2.5 2.5 0 1 1 5 0V7M8 10v1" />
-          </svg>
-          <strong class="truncate" id="target">Выбери объект или включи навигацию</strong>
-          <span id="layerType"></span>
-        </div>
-        <div id="automatic" hidden>
-          <span>Ладонь · обзор</span><span>Укажи и сожми · выбор</span>
-          <span>Щипок · перенос</span><span>Два щипка · размер</span>
-          <span>Палец вверх · копия</span><span>Щипок и ладонь · поворот</span>
-          <span class="zones" id="zones"></span>
-        </div>
         <div id="manual" class="stack" hidden>
           <div class="row">
             <select id="mode" aria-label="Инструмент">
@@ -60,52 +94,11 @@
         </div>
       </section>
 
-      <section id="pair" class="stack">
-        <strong id="pairTitle">Камера</strong>
-        <p id="help"></p>
-        <div id="moveGuide">
-          <strong>Как переместить слой</strong>
-          <p>Включи камеру. Укажи на слой и сделай щипок для выбора. Следующим щипком двигай слой.</p>
-          <div class="row">
-            <div><canvas aria-hidden="true"></canvas>Щипок</div>
-            <div><canvas aria-hidden="true"></canvas>Двигай кисть</div>
-            <div><canvas aria-hidden="true"></canvas>Отпусти</div>
-          </div>
-        </div>
-      </section>
-      <section id="camera" hidden>
-        <img id="video" alt="" hidden />
-        <canvas id="hands" width="608" height="342" aria-label="Зеркальная схема кистей"></canvas>
-        <span id="noHand">Покажи кисть целиком</span>
-      </section>
-      <section id="calibration" class="stack" hidden>
-        <div class="row"><strong id="stage"></strong><button id="reset">Начать заново</button></div>
-        <progress id="hold" max="1" value="0" aria-label="Удержание позы"></progress>
-        <strong id="instruction" role="status"></strong>
-      </section>
-      <section id="tools" class="stack" hidden>
-        <div class="row">
-          <strong id="previewTitle">Предпросмотр</strong>
-          <button id="parent" hidden>Выбрать родителя</button>
-        </div>
-        <svg id="diagram" role="img" aria-label="Предпросмотр" preserveAspectRatio="xMidYMid meet"></svg>
-        <div class="readout">
-          <output id="value"></output>
-          <span id="order"></span>
-        </div>
-        <p id="hint"></p>
-      </section>
       <div class="row" id="cameraBar" hidden>
-        <button id="show">Показать камеру</button>
         <button id="calibrate" hidden>Калибровка</button>
         <button id="settings" hidden>Настройки</button>
       </div>
     </main>
-
-    <div class="summary row">
-      <strong id="tool"></strong>
-      <span id="summaryValue"></span>
-    </div>
 
     <footer>
       <div

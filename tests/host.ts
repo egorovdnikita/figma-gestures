@@ -61,11 +61,12 @@ export async function host(
   let state: State,
     seq = 0,
     commits = 0
+  const sizes: number[][] = []
   const figma = {
     clientStorage,
     currentPage: page,
     viewport: { zoom: 1, bounds: { x: 0, y: 0, width: 1000, height: 500 } },
-    showUI: () => {},
+    showUI: (_html: string, size: { width: number; height: number }) => sizes.push([size.width, size.height]),
     on,
     commitUndo: () => {
       commits++
@@ -73,7 +74,7 @@ export async function host(
     getNodeByIdAsync: async () => card,
     ui: {
       onmessage: (_raw: string) => {},
-      resize: () => {},
+      resize: (width: number, height: number) => sizes.push([width, height]),
       postMessage: (raw: string) => {
         const s = receive(raw)
         if (!s) throw Error('Ошибка формата состояния')
@@ -91,6 +92,7 @@ export async function host(
   const send = (c: Command) => figma.ui.onmessage(encode(++seq, c))
   return {
     figma,
+    sizes,
     page,
     card,
     events,

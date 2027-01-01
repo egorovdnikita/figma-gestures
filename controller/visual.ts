@@ -3,7 +3,8 @@ import type { Point } from './tracking'
 import type { Hand } from '../shared/types'
 
 type Pose = Hand['pose']
-const colors = { blue: '#60a5fa', ink: '#fafafa', page: '#0a0a0a' }
+const mainHand = { blue: '#60a5fa', ink: '#fafafa', page: '#0a0a0a' }
+const secondHand = { ...mainHand, blue: '#54d7ce' }
 const names: Record<Pose, string> = {
   open: 'Ладонь',
   pinch: 'Щипок',
@@ -28,12 +29,17 @@ export function highlights(stage: number, pose: Pose) {
   return tips[pose]
 }
 
-// Видео вписано через object-fit: contain. Трекер уже отразил X.
+// Вписываем координаты без растяжения. Трекер уже отразил X.
 export function fit(width: number, height: number, vw: number, vh: number) {
   const scale = Math.min(width / vw, height / vh)
   const w = vw * scale,
     h = vh * scale
   return ({ x, y }: Point): Point => ({ x: (width - w) / 2 + x * w, y: (height - h) / 2 + y * h })
+}
+
+// Боковые поля схемы и границы инструментов используют одну геометрию.
+export function zoneInset(width: number, height: number) {
+  return fit(1600, 900, width, height)({ x: 0, y: 0 }).x / 16
 }
 
 type Grip = { since: number; origin?: Point; last: number; paused?: boolean }
@@ -78,7 +84,14 @@ function center(p: Point[]) {
   return { x: middle.reduce((n, v) => n + v.x, 0) / 5, y: middle.reduce((n, v) => n + v.y, 0) / 5 }
 }
 
-function label(c: CanvasRenderingContext2D, p: Point[], name: string, w: number, h: number) {
+function label(
+  c: CanvasRenderingContext2D,
+  p: Point[],
+  name: string,
+  w: number,
+  h: number,
+  colors: typeof mainHand,
+) {
   c.font = '500 12px Inter, -apple-system, sans-serif'
   c.textAlign = 'center'
   c.textBaseline = 'middle'
@@ -94,51 +107,29 @@ function label(c: CanvasRenderingContext2D, p: Point[], name: string, w: number,
   c.fillText(name, x + width / 2, y + 12)
 }
 
-function numbered(c: CanvasRenderingContext2D, p: Point[], w: number, h: number) {
-  // Номера раскрытых пальцев, как в «Эфире». При сгибе освобождаем место для щипка.
-  const placed: Point[] = [p[4]]
-  c.font = '500 12px Inter, -apple-system, sans-serif'
-  c.textAlign = 'center'
-  c.textBaseline = 'middle'
-  for (const tip of [8, 12, 16, 20]) {
-    const end = p[tip],
-      base = p[tip - 3]
-    const angle = Math.atan2(end.y - base.y, end.x - base.x)
-    let target: Point | undefined
-    for (const turn of [0, -0.6, 0.6, -1.2, 1.2]) {
-      const x = end.x + Math.cos(angle + turn) * 22,
-        y = end.y + Math.sin(angle + turn) * 22
-      if (x < 12 || x > w - 12 || y < 12 || y > h - 12) continue
-      if (
-        placed.some((v) => Math.hypot(v.x - x, v.y - y) < 23) ||
-        p.some((v) => Math.hypot(v.x - x, v.y - y) < 15)
-      )
-        continue
-      target = { x, y }
-      break
-    }
-    if (!target) continue
-    placed.push(target)
-    c.lineWidth = 1
-    c.beginPath()
-    c.moveTo(end.x, end.y)
-    c.lineTo(target.x, target.y)
-    c.stroke()
-    ring(c, target, 10)
-    c.fillStyle = colors.page
-    c.fill()
-    c.fillStyle = colors.ink
-    c.fillText(String(tip / 4 - 1), target.x, target.y + 0.5)
-  }
+function span(c: CanvasRenderingContext2D, a: Point, b: Point) {
+  c.save()
+  c.strokeStyle = '#e5f1ffbb'
+  c.lineWidth = 1.6
+  c.setLineDash([4, 4])
+  c.beginPath()
+  c.moveTo(a.x, a.y)
+  c.lineTo(b.x, b.y)
+  c.stroke()
+  c.restore()
 }
 
 export function handView(canvas: HTMLCanvasElement) {
   const c = canvas.getContext('2d')!
   const grips = new Grips()
+  let primaryId: number | undefined
+  let secondaryId: number | undefined
   let paint: ReturnType<typeof handPainter> | undefined
   const clear = () => {
+    c.resetTransform()
     c.clearRect(0, 0, canvas.width, canvas.height)
     grips.update([], 0)
+    primaryId = secondaryId = undefined
   }
   const draw = (
     groups: Point[][],
@@ -163,12 +154,17 @@ export function handView(canvas: HTMLCanvasElement) {
     paint ??= handPainter(c)
     const map = fit(w / scale, h / scale, width, height)
     const held = grips.update(hands, time)
+    if (!hands.some((h) => h.id === primaryId)) primaryId = hands.find((h) => h.id !== secondaryId)?.id
+    secondaryId = hands.find((h) => h.id !== primaryId)?.id
+    if (hands.length === 2 && hands.every((h) => h.pose === 'pinch')) span(c, map(hands[0]), map(hands[1]))
     groups.forEach((group, i) => {
       if (group.length !== 21) return
       const hand = hands[i],
         pose = hand?.pose ?? 'other'
       const p = group.map(map),
         palm = center(p)
+      const colors = hand && hand.id === secondaryId ? secondHand : mainHand
+      if (pose === 'two') span(c, p[8], p[12])
       const grip = hand && held.get(hand.id)
       c.save()
       c.strokeStyle = colors.blue
@@ -193,13 +189,12 @@ export function handView(canvas: HTMLCanvasElement) {
       c.arc(palm.x, palm.y, 2.5, 0, tau)
       c.fill()
       if (hand) {
-        if (pose === 'open') numbered(c, p, w / scale, h / scale)
         if (grip) {
           c.lineWidth = 3
           c.lineCap = 'round'
           ring(c, map(hand), 16, Math.min(1, (time - grip.since) / 200))
         }
-        label(c, p, grip?.origin ? 'Щипок удержан' : names[pose], w / scale, h / scale)
+        if (w > 260) label(c, p, grip?.origin ? 'Щипок удержан' : names[pose], w / scale, h / scale, colors)
       }
       c.restore()
     })

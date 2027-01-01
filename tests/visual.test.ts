@@ -55,3 +55,18 @@ test('Один ошибочный кадр приостанавливает сл
   g.update([], 475)
   assert.equal(frame(510, 'pinch', 0.55), undefined)
 })
+
+test('Зоны числовых жестов совпадают со схемой при 16:9, 4:3 и вертикальном кадре', async () => {
+  const { zoneInset } = await import('../controller/visual')
+  for (const [width, height] of [
+    [1280, 720],
+    [640, 480],
+    [720, 1280],
+  ]) {
+    const map = fit(416, 234, width, height)
+    const edge = zoneInset(width, height) / 100
+    for (const x of [0, 0.36, 0.64, 1]) {
+      assert.ok(Math.abs(map({ x, y: 0 }).x - 416 * (edge + (1 - 2 * edge) * x)) < 0.001)
+    }
+  }
+})

@@ -1,8 +1,8 @@
 import { PairStats, secondPinchHint } from '../../controller/pair'
 import { Hold, defaultSteps } from '../../shared/handsFree'
 import { Tracker, prompts } from '../../controller/tracking'
-import { handView } from '../../controller/visual'
-import { drawExamples } from '../../controller/examples'
+import { handView, zoneInset } from '../../controller/visual'
+import { calibrationPoses, createGuide, cueFor, guide, examples } from './guide'
 import type { Sample } from '../../shared/camera'
 import { modes, type Axis, type Mode, type State } from '../../shared/types'
 import { connection, send, type Session, type Issue } from './connection'
@@ -27,16 +27,20 @@ const names: Record<Mode, string> = {
 select('mode').replaceChildren(...modes.map((id) => new Option(names[id], id)))
 const steps = { ...defaultSteps }
 const startHold = new Hold()
-const videoHold = new Hold()
-let videoLatched = false
+let demoMode: Mode | undefined
+const showGuide = createGuide((mode) => {
+  if (session.stage !== 'standby' || demoMode === mode) return
+  demoMode = mode
+  pairing()
+})
+let handCount = 0
+let lastSample = -Infinity
 let pairs = new PairStats()
 const offHold = new Hold()
 function resetHands() {
   startHold.reset()
-  videoHold.reset()
   offHold.reset()
   pairs = new PairStats()
-  videoLatched = false
   text('pairStats', '')
 }
 const types: Record<string, string> = {
@@ -106,39 +110,53 @@ const errors: Record<Issue, [string, string]> = {
   occupied: ['Помощник занят', 'Отключи камеру в другой панели Gesture Controls.'],
   trust: ['Не удалось проверить подключение', 'Обнови локальную установку Gesture Controls.'],
 }
-let requested = false
 let tracker = new Tracker()
 const view = handView(get('hands') as HTMLCanvasElement)
-const image = get('video') as HTMLImageElement
 const hold = get('hold') as HTMLProgressElement
-function hideImage() {
-  image.removeAttribute('src')
-  image.hidden = true
+function clearView() {
+  lastSample = -Infinity
+  handCount = 0
+  gripCount = ''
+  gripHint = ''
   view.clear()
-  get('noHand').hidden = false
+  get('noHand').hidden = get('hands').hidden
+  text('emptyLabel', 'Рук в кадре нет')
+  text('cameraInfo', '')
 }
 function camera() {
   const calibrating = session.stage === 'calibration'
   const ready = session.stage === 'ready' && !!state?.ready
-  const show = !compact && !document.hidden && (calibrating || (requested && ready))
-  document.body.classList.toggle('watching', show && ready)
-  if (get('camera').hidden === show) {
-    get('camera').hidden = !show
-    if (!show) hideImage()
-  }
-  link.show(show)
-  get('cameraBar').hidden = !ready
+  const live = calibrating || ready
+  document.body.classList.toggle('calibrating', calibrating)
+  if (live && !get('demo').hidden) text('cameraInfo', gripCount)
+  get('demo').hidden = live
+  get('hands').hidden = !live
+  get('noHand').hidden = !live || !!handCount
+
+  get('cameraBar').hidden = !ready || !!state?.active || !!state?.handsFree
   get('calibrate').hidden = autoStart || !!state?.active
-  get('settings').hidden = !!state?.active || !!state?.handsFree
   text('settings', autoStart ? 'Настройки' : 'К жестам')
-  text('show', show ? 'Скрыть камеру' : 'Показать камеру')
   get('calibration').hidden = !calibrating
+  const zones = ready && autoStart && !compact && !state?.radiusOnly && state?.target.type === 'FRAME'
+  get('zones').hidden = get('boundaries').hidden = !zones
+  if (zones) {
+    const mode = state?.active && state.tracking ? state.mode : ''
+    for (const [index, key] of ['gap', 'padding', 'radius'].entries()) {
+      get('zones').children[index].classList.toggle('current', mode === key)
+    }
+  }
+  if (document.hidden && live) clearView()
 }
+// Если кадры перестали приходить, не оставляем на экране последнюю успешную позу.
+window.setInterval(() => {
+  if (lastSample !== -Infinity && performance.now() - lastSample > 250) clearView()
+}, 150)
 function instruction() {
   const cal = tracker.calibration
   text('stage', 'Шаг ' + (cal.stage + 1) + ' из 5')
   text('instruction', prompts[cal.stage])
   hold.value = cal.progress
+  showGuide('calibration', calibrationPoses[cal.stage] || 'open')
 }
 function pairing() {
   const { stage, error } = session
@@ -152,7 +170,10 @@ function pairing() {
           stage === 'permission' ? 'Разреши доступ к камере в macOS' : 'Включаю камеру…',
           'Доступ нужен только к видео.',
         ]
-      : ['Управление жестами', 'Видео обрабатывается на этом Mac. После закрытия плагина камера выключится.']
+      : [
+          'Управляй слоями жестами',
+          'В панели видны только руки. Видео остаётся на Mac. Закроешь плагин — камера выключится.',
+        ]
   status(
     error
       ? 'Нет связи'
@@ -168,7 +189,20 @@ function pairing() {
   text('pairTitle', title)
   text('help', help)
   get('pair').hidden = calibrating
-  get('moveGuide').hidden = !!error || waiting || calibrating
+  get('automatic').hidden = !!error || waiting || calibrating
+  if (!calibrating) {
+    const demo = stage === 'standby' ? demoMode : undefined
+    const [label, , example] = guide[demo || 'size']
+    text('guideNote', 'Наведи на жест, чтобы увидеть пример')
+    text('cameraInfo', 'Пример · ' + label)
+    get('stageView').style.setProperty('--inset', '0%')
+    get('boundaries').hidden = example !== 'two'
+    if (demo) {
+      text('pairTitle', names[demo])
+      text('help', examples[demo])
+    }
+    showGuide('demo', example, demo)
+  }
   text('connect', waiting ? 'Отменить' : calibrating ? 'Отключить' : error ? 'Повторить' : 'Включить камеру')
   button('connect').disabled = connecting
   button('connect').classList.toggle('primary', !waiting && !calibrating)
@@ -179,11 +213,18 @@ function sample(s: Sample) {
   const observations = tracker.update(s.detections, s.width, s.height, now)
   const hands = observations.map((o) => o.hand)
   if (session.stage === 'ready') text('pairStats', pairs.observe(hands, tracker.overlap, now))
-  if (!get('camera').hidden) {
-    if (s.jpeg) {
-      image.src = 'data:image/jpeg;base64,' + s.jpeg
-      image.hidden = false
-    }
+  const pinches = hands.filter((h) => h.pose === 'pinch').length
+  handCount = hands.length
+  gripCount = handCount
+    ? (handCount === 1 ? '1 кисть' : '2 кисти') +
+      (pinches ? ' · ' + (pinches === 1 ? '1 щипок' : '2 щипка') : '')
+    : ''
+  if (!document.hidden) {
+    lastSample = now
+    const inset = zoneInset(s.width, s.height) + '%'
+    if (get('stageView').style.getPropertyValue('--inset') !== inset)
+      get('stageView').style.setProperty('--inset', inset)
+    text('cameraInfo', gripCount)
     view.draw(
       observations.map((o) => o.points),
       hands,
@@ -192,7 +233,7 @@ function sample(s: Sample) {
       s.width,
       s.height,
     )
-    text('noHand', tracker.overlap ? 'Разведи руки' : 'Покажи кисть целиком')
+    text('emptyLabel', tracker.overlap ? 'Кисти перекрылись' : 'Рук в кадре нет')
     get('noHand').hidden = !!hands.length
   }
   if (session.stage === 'calibration') {
@@ -214,10 +255,6 @@ function sample(s: Sample) {
     send({ type: 'blur' })
     return
   }
-  const pinches = hands.filter((h) => h.pose === 'pinch').length
-  gripCount = hands.length
-    ? (hands.length === 1 ? '1 кисть' : '2 кисти') + ' · ' + ['0 щипков', '1 щипок', '2 щипка'][pinches]
-    : 'Кистей нет'
   gripHint =
     hands.length === 2 && pinches === 2
       ? 'Размер · оба щипка. Удержи 0,2 с'
@@ -235,14 +272,6 @@ function sample(s: Sample) {
   if (startHold.check(palm ? String(hands[0].id) : '', now, 450)) {
     send({ type: 'handsFree' })
     return
-  }
-  const videoPose =
-    focused && state.handsFree && !state.preview && hands.length === 2 && hands.every((h) => h.pose === 'two')
-  if (!videoPose) videoLatched = false
-  if (videoHold.check(videoPose && !videoLatched ? hands.map((h) => h.id).join(',') : '', now, 700)) {
-    videoLatched = true
-    requested = !requested
-    render()
   }
   send({ type: 'frame', time: s.time, hands: state.active ? hands : [] })
 }
@@ -276,7 +305,6 @@ function controls({
   select('axis').value = axis
   document.body.classList.toggle('pad', mode === 'padding')
   document.body.classList.toggle('selecting', mode === 'select')
-  text('tool', names[mode])
 }
 
 function moveShortcut(s: State) {
@@ -295,13 +323,7 @@ function moveShortcut(s: State) {
 function readout(s: State) {
   const { active, target, mode, preview, map, tx, tracking, notice } = s
   const waitingForFocus = s.handsFree && !active
-  text(
-    'zones',
-    s.radiusOnly
-      ? 'Два пальца · радиус. Своди или разводи их в любой части кадра.'
-      : 'Два пальца слева · интервал, по центру · отступы, справа · радиус',
-  )
-  const progress = offHold.progress || startHold.progress || videoHold.progress || s.progress
+  const progress = offHold.progress || startHold.progress || s.progress
   // Убираем мерцание заголовка на одиночном пустом кадре. Кнопка и
   // запись зависят от фактического tracking и блокируются сразу.
   const now = performance.now()
@@ -340,8 +362,12 @@ function readout(s: State) {
             ? 'Инструмент недоступен'
             : 'Предпросмотр',
   )
+  if (preview && !compact) {
+    text('layerType', get('previewTitle').textContent || '')
+    text('previewTitle', '')
+  }
   text('value', value)
-  get('value').classList.toggle('long', value.length > 23)
+  get('value').classList.toggle('long', value.length > 18)
   get('value').classList.toggle('candidate', selecting)
   get('value').title = value
   const asymmetric =
@@ -374,39 +400,40 @@ function readout(s: State) {
     (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
     (tracker.overlap ? 'Кисти перекрылись. Разведи руки' : '') ||
     (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
-    (videoHold.progress ? 'Держи жест для переключения видео' : '') ||
     notice ||
     (!active && autoStart && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
     (!active && autoStart ? 'Для продолжения покажи ладонь на полсекунды' : '') ||
-    (s.handsFree && !tracking ? 'Покажи ладонь для обзора или укажи на слой' : '') ||
-    (s.handsFree && (!preview || (mode === 'rotate' && !preview.changed)) && !target.reason && gripHint) ||
+    (s.handsFree && !tracking && !preview ? 'Ладонью двигай холст, указательным пальцем выбирай слой' : '') ||
+    (s.handsFree && !tracking && preview ? 'Повтори прежний жест. Правка приостановлена' : '') ||
+    (s.handsFree && !preview && !target.reason && mode !== 'rotate' && gripHint) ||
+    (s.handsFree && mode === 'browse' && s.hint === 'Перемещай ладонь'
+      ? 'Две открытые ладони меняют масштаб'
+      : '') ||
+    (s.handsFree && mode === 'rotate' && !preview && !target.reason
+      ? 'Держи одну ладонь открытой, другой рукой сделай щипок'
+      : '') ||
+    (s.handsFree && mode === 'move' && preview && s.hint === 'Двигай кисть. Отпусти щипок, чтобы закончить'
+      ? 'Слой следует за рукой. Отпусти щипок, чтобы закончить'
+      : '') ||
     (s.handsFree ? s.hint : '') ||
     (selecting && (map?.pointer || s.hint.startsWith('Сложная форма')) ? s.hint : '') ||
     (mode !== 'move' && target.reason) ||
     guidance ||
     target.reason ||
     s.hint
-  text('hint', hint === get('target').textContent ? '' : hint)
-  const summary =
-    (selecting && !map?.candidate ? [selectionHint, layoutHint].filter(Boolean).join(' ') : '') ||
-    (move?.parent && layoutHint) ||
-    value ||
-    (hint.startsWith('Значение связано')
-      ? 'Связано с переменной'
-      : hint === 'Выбери объект или включи навигацию'
-        ? 'Выбери объект'
-        : hint)
-  get('summaryValue').classList.toggle('dense', summary.length > 27 && summary !== map?.candidate)
-  text('summaryValue', summary)
-  get('summaryValue').title = value || hint
+  const [example, title] = cueFor(s, handCount, tracker.overlap, !!offHold.progress, autoStart)
+  const detail = hint === get('target').textContent ? '' : hint
+  text('cue', title)
+  text('hint', compact ? detail || title : detail === title ? '' : detail)
+  text('guideNote', s.radiusOnly ? 'Радиус в любой зоне' : 'Кулак на 0,7 с · пауза')
+  showGuide(compact ? 'none' : 'coach', example, active && tracking ? mode : undefined, s.radiusOnly)
   get('parent').hidden = autoStart || !selecting || !map?.parent
   get('progress').hidden = !progress
   get('progress').setAttribute('aria-valuenow', String(Math.round(progress * 100)))
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
   if (!compact) diagram(s)
+  else get('diagram').setAttribute('hidden', '')
   text('toggle', active || waitingForFocus ? 'Пауза' : autoStart ? 'Продолжить' : 'Начать')
-  if (s.handsFree && ['browse', 'move', 'rotate', 'size'].includes(mode)) text('layerType', gripCount)
-  else if (requested && !compact) text('layerType', names[mode])
   button('toggle').disabled = !active && !autoStart && !!target.reason
   button('toggle').classList.toggle(
     'primary',
@@ -421,10 +448,11 @@ function render() {
   const ready = session.stage === 'ready' && !!state?.ready
   document.body.classList.toggle('ready', ready)
   document.body.classList.toggle('hands-free', autoStart)
-  get('automatic').hidden = !autoStart
+  get('automatic').hidden = !ready || !autoStart || (!state?.active && !state?.handsFree)
   get('manual').hidden = autoStart
   get('pair').hidden = get('pairActions').hidden = ready
-  document.querySelector<HTMLElement>('.controls')!.hidden = !ready
+  document.querySelector<HTMLElement>('.controls')!.hidden = !ready || autoStart
+  get('coach').hidden = !ready
   camera()
   get('tools').hidden = get('actions').hidden = !ready
   button('disconnect').hidden = !ready
@@ -446,16 +474,14 @@ function render() {
 const link = connection(
   (next) => {
     session = next
+    demoMode = undefined
     if (next.stage === 'offline' || next.stage === 'standby') startOnReady = false
     if (next.stage === 'request') startOnReady = true
-    if (next.stage === 'calibration' || next.stage === 'offline') {
+    if (next.stage === 'calibration' || next.stage === 'offline' || next.stage === 'standby') {
       autoStart = true
-      gripHint = ''
-      gripCount = ''
       resetHands()
       tracker = new Tracker()
-      requested = false
-      hideImage()
+      clearView()
     }
     if (next.stage !== 'ready') {
       lastTracked = -Infinity
@@ -475,7 +501,7 @@ const link = connection(
     if (next.handsFree) autoStart = true
     if (pending !== next.tx) pending = undefined
     render()
-    if (!document.hidden && session.stage === 'ready') measure(next, !get('camera').hidden)
+    if (!document.hidden && session.stage === 'ready') measure(next)
   },
   sample,
 )
@@ -487,7 +513,6 @@ function setTool(mode: Mode, step = steps[mode]) {
 
 button('settings').onclick = () => {
   if (!state || state.active) return
-  requested = false
   startHold.reset()
   if (autoStart) setTool(state.mode)
   else autoStart = true
@@ -561,16 +586,12 @@ button('connect').onclick = (event) => {
   else link.disconnect()
 }
 button('disconnect').onclick = () => link.disconnect()
-button('show').onclick = () => {
-  requested = !requested
-  render()
-}
 button('calibrate').onclick = () => {
   if (!state?.active) link.restart()
 }
 button('reset').onclick = () => {
   tracker = new Tracker()
-  hideImage()
+  clearView()
   instruction()
 }
 function apply(event: MouseEvent | KeyboardEvent) {
@@ -621,9 +642,7 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     startHold.reset()
-    videoHold.reset()
     offHold.reset()
-    requested = false
     measure.suspend()
     send({ type: 'hidden' })
   }
@@ -632,8 +651,10 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', () => {
   offHold.reset()
   startHold.reset()
-  videoHold.reset()
   if (state?.active && (state.mode === 'move' || state.handsFree)) send({ type: 'blur' })
 })
-drawExamples()
+new MutationObserver(() => render()).observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ['class'],
+})
 link.connect()
