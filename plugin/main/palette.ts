@@ -32,7 +32,7 @@ export class PaletteGesture {
   private release = new Hold()
   private point?: { id: number; at: number; index: number; cursor: Point }
   private drag?: { start: Point; grip: Point; last: number; delta: Point; stretched: boolean; trail: Point[] }
-  private resume = new Hold()
+  private resume?: { id: number; since: number }
   private author = 0
   private lastInput = 0
   private latched = false
@@ -147,7 +147,7 @@ export class PaletteGesture {
   private suspend() {
     const v = this.view
     this.release.reset()
-    this.resume.reset()
+    this.resume = undefined
     v.progress = 0
     v.suspended = true
     v.hint = 'Размер сохранён. Повтори щипок'
@@ -159,7 +159,7 @@ export class PaletteGesture {
   }
   lost() {
     this.spread = this.adjust = undefined
-    this.resume.reset()
+    this.resume = undefined
     this.view.suspended = undefined
     if (this.view.phase === 'place' && this.view.tool === 'text') this.view.hint = pointText
     this.hold.reset()
@@ -394,7 +394,6 @@ export class PaletteGesture {
     v.armed = undefined
     if (this.lastInput && time - this.lastInput > 200) this.interrupt(time)
     this.lastInput = time
-    if (this.drag && time - this.drag.last > 2500) this.lost()
     const text = v.phase === 'place' && v.tool === 'text'
     if (hands.length === 1 && this.hold.bridgeFist(hands[0], time)) return
     if (v.lesson) return this.practice(hands, time)
@@ -470,12 +469,30 @@ export class PaletteGesture {
       const drag = this.drag
       if (drag && (v.suspended || h.id !== this.author)) {
         if (!v.suspended) this.suspend()
-        if (!this.resume.check(h.pose === 'pinch' ? 'grip' + h.id : '', time, 120)) return
-        // Возврат на любом участке кадра. Новый щипок продолжает прежний размер,
-        // пропавшая кисть и открытая ладонь не подтверждают создание.
+        // При коротком пропуске сохраняем движение у последней точки.
+        // Два наблюдения контакта исключают подтверждение по одному выбросу.
+        const nearby =
+          this.author === h.id &&
+          time - drag.last <= 160 &&
+          Math.hypot(h.x - drag.grip.x - drag.delta.x, h.y - drag.grip.y - drag.delta.y) <= 0.08
+        if (h.pose !== 'pinch') {
+          this.resume = undefined
+          return
+        }
+        if (this.resume?.id !== h.id) {
+          this.resume = { id: h.id, since: time }
+          return
+        }
+        if (!nearby && time - this.resume.since < 120) return
+        this.resume = undefined
+        // После длительной паузы или возврата в другую точку переносим
+        // начало отсчёта. Сам контур остаётся до создания или отмены.
         this.author = h.id
-        drag.grip = { x: h.x - drag.delta.x, y: h.y - drag.delta.y }
-        drag.trail = [drag.delta, drag.delta]
+        if (nearby) this.move(h)
+        else {
+          drag.grip = { x: h.x - drag.delta.x, y: h.y - drag.delta.y }
+          drag.trail = [drag.delta, drag.delta]
+        }
         drag.last = time
         v.suspended = undefined
         v.hint = 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'

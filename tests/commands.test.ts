@@ -451,9 +451,11 @@ test('Создание · выброс не сдвигает угол, посл�
   feed(4, hand('pinch', 0.405, 0.46))
   assert.equal(h.state.palette?.draft?.width, 4)
   assert.equal(h.state.palette?.draft?.height, 4)
+  const small = h.state.palette?.draft
   feed(70)
-  assert.equal(h.state.palette?.phase, 'place')
-  assert.equal(h.state.palette?.draft, undefined)
+  assert.equal(h.state.palette?.phase, 'drag')
+  assert.deepEqual(h.state.palette?.draft, small)
+  assert.ok(h.state.palette?.suspended)
 })
 
 test('Три создания подряд · прерывание, возврат щипка, одно раскрытие — один слой', async () => {
@@ -491,4 +493,46 @@ test('Текст · пока загружается шрифт, ладонь д�
     await new Promise(setImmediate)
     assert.equal(created.length, id === 1 ? 1 : 0)
   }
+})
+
+test('Фрейм · потеря щипка на пять секунд не стирает контур и не разрешает создание ладонью', async () => {
+  const { h, menu, choose, place, feed, hand, release, created } = await scene()
+  menu()
+  choose(0)
+  place()
+  feed(6, hand('pinch', 0.6, 0.65))
+  const draft = h.state.palette?.draft
+  assert.equal(draft?.width, 200)
+  feed(75)
+  feed(50, hand('point'))
+  await release()
+  assert.equal(created.length, 0)
+  assert.deepEqual(h.state.palette?.draft, draft)
+  assert.ok(h.state.palette?.suspended)
+  feed(1, hand('pinch', 0.34, 0.39))
+  await release()
+  assert.equal(created.length, 0)
+  feed(6, hand('pinch', 0.34, 0.39))
+  feed(4, hand('pinch', 0.38, 0.43))
+  await release()
+  assert.equal(created.length, 1)
+  const n = created[0]
+  assert.deepEqual([n.x, n.y, n.width, n.height], [200, 150, 240, 120])
+})
+test('Фрейм · одиночные пропуски через каждые два кадра не замораживают изменение размера', async () => {
+  const { h, menu, choose, place, feed, hand, created } = await scene()
+  menu()
+  choose(0)
+  place()
+  feed(6, hand('pinch', 0.6, 0.65))
+  for (let i = 1; i <= 28; i++) {
+    feed(1)
+    feed(2, hand('pinch', 0.6 + i * 0.005, 0.65))
+  }
+  assert.equal(h.state.palette?.phase, 'drag')
+  assert.ok((h.state.palette?.draft?.width || 0) > 320)
+  assert.equal(created.length, 0)
+  feed(12, hand('fist'))
+  assert.equal(h.state.palette, undefined)
+  assert.equal(created.length, 0)
 })

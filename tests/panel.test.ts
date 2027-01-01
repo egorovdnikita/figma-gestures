@@ -268,3 +268,14 @@ test('Фрейм и сетка · до создания видно число с
   assert.match(cue[1], /12 слоёв/)
   assert.match(cue[2], /11 копий/)
 })
+
+test('После вызова меню подсказка помещается в строку, сетка после паузы не предлагает раскрывать ладонь', async () => {
+  const { menuCue } = await import('../plugin/ui/feedback')
+  const main = { menu: 'main' as const, phase: 'menu' as const, progress: 0, hint: '' }
+  for (const n of [0, 2]) assert.equal(menuCue(main, n)[2], 'Вытяни указательный палец')
+  const cue = menuCue(
+    { ...main, phase: 'confirm', grid: { count: 12, columns: 4, gap: 16 }, suspended: true },
+    1,
+  )
+  assert.match(cue[1], /щипок/)
+})
