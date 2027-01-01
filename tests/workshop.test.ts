@@ -549,9 +549,14 @@ test('Голос · один пропуск и лишняя кисть не за
 })
 test('Речь · синоним радиуса и проверка Auto Layout до подтверждения', async () => {
   const { h, card, say, approve } = await start()
+  Object.assign(card, { topLeftRadius: 44, topRightRadius: 44, bottomLeftRadius: 44, bottomRightRadius: 44 })
   say('Закругление шестнадцать')
+  assert.equal(card.topLeftRadius, 44)
   await approve()
-  assert.equal(card.topLeftRadius, 16)
+  assert.deepEqual(
+    [card.topLeftRadius, card.topRightRadius, card.bottomLeftRadius, card.bottomRightRadius],
+    [16, 16, 16, 16],
+  )
   card.layoutMode = 'NONE'
   say('Отступы 12')
   assert.equal(Boolean(h.state.palette), false)
@@ -714,5 +719,62 @@ test('Быстрые действия · родитель и снятие выд
   h.send({ type: 'deselect' })
   await tick()
   assert.equal(page.selection.length, 0)
+  assert.equal(h.commits, 0)
+})
+
+test('Отмена в меню · короткая ошибка «палец вверх» не сбрасывает кулак и не запускает копию', async () => {
+  const { h, menu, feed, choose } = await start()
+  menu()
+  choose(1)
+  feed(5, hand('fist'))
+  feed(1, hand('thumb'))
+  feed(6, hand('fist'))
+  assert.equal(h.state.palette, undefined)
+  assert.equal(h.state.mode, 'browse')
+  assert.equal(h.commits, 0)
+})
+test('Сетка · новая рука после наведения и старый щипок не создают Grid', async () => {
+  const { h, menu, choose, feed } = await start()
+  menu()
+  choose(11)
+  choose(5)
+  feed(3, hand('point'))
+  feed(3, hand('pinch', 0.5, 0.5, 2))
+  feed(10, hand('pinch'))
+  await tick()
+  assert.equal(h.commits, 0)
+  assert.equal(h.state.palette?.grid?.count, 12)
+})
+
+test('Фрейм · число слоёв в контуре совпадает с результатом после создания', async () => {
+  const { h, menu, feed, choose, approve, card, page, build } = await start()
+  const locked = build('RECTANGLE')
+  locked.locked = true
+  menu()
+  choose(0)
+  feed(3, hand('point', 0, 0))
+  feed(4, hand('pinch', 0.35, 0.4))
+  for (const [x, count] of [
+    [0.55, 1],
+    [0.49, 0],
+    [0.55, 1],
+  ]) {
+    feed(4, hand('pinch', x, 0.65))
+    assert.equal(h.state.enclosed, count)
+    assert.equal(card.parent.id, page.id)
+  }
+  await approve()
+  assert.equal(card.parent.id, page.selection[0].id)
+  assert.equal(locked.parent.id, page.id)
+  assert.equal(h.state.enclosed, undefined)
+  assert.equal(h.commits, 1)
+})
+test('Отмена · чужой кулак и большой палец не заканчивают удержание', async () => {
+  const { h, menu, feed } = await start()
+  menu()
+  feed(6, hand('fist'))
+  feed(5, hand('fist', 0.4, 0.5, 2))
+  feed(12, hand('thumb', 0.4, 0.5, 2))
+  assert.equal(h.state.palette?.menu, 'main')
   assert.equal(h.commits, 0)
 })

@@ -57,7 +57,7 @@ export class PaletteGesture {
       return
     }
     if (h.pose === 'fist') {
-      if (this.hold.check('exit', time, 320)) return 'cancel' as const
+      if (this.hold.check('fist' + h.id, time, 320)) return 'cancel' as const
     } else if (l.step === 0 || l.step === 1) {
       if (h.pose === 'point') {
         l.x = h.x
@@ -396,6 +396,7 @@ export class PaletteGesture {
     this.lastInput = time
     if (this.drag && time - this.drag.last > 2500) this.lost()
     const text = v.phase === 'place' && v.tool === 'text'
+    if (hands.length === 1 && this.hold.bridgeFist(hands[0], time)) return
     if (v.lesson) return this.practice(hands, time)
     if (v.phase === 'confirm' && !v.suspended && this.adjustValue(hands)) {
       this.point = undefined
@@ -434,7 +435,7 @@ export class PaletteGesture {
       this.release.reset()
       this.point = undefined
       v.cursor = v.index = undefined
-      if (this.hold.check('exit' + h.id, time, 320)) return 'cancel'
+      if (this.hold.check('fist' + h.id, time, 320)) return 'cancel'
       v.progress = this.hold.progress
       return
     }

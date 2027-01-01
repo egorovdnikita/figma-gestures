@@ -1,7 +1,7 @@
 import { modes, poses, type State, type Hand, type Box } from '../../shared/types'
 import { shapes, titles } from '../../shared/commands'
 import { guide } from './guide'
-import { menuCue } from './feedback'
+import { menuCue, layersLabel } from './feedback'
 import { aimPacket } from './aim'
 import type { Visible } from '../../controller/partial'
 
@@ -226,12 +226,23 @@ export function desktopUI(s: State, count: number, hint: string) {
   }
   if (s.active && !p && !s.preview && s.handle === undefined && !count && s.hasSelection && mode === 'browse')
     subtitle = s.radiusOnly ? 'Два пальца · радиус' : 'Два пальца · интервал, отступы, радиус'
-  if (s.hint === 'Укажи на ручку заново') subtitle = s.hint
+  if (s.hint === 'Укажи на ручку заново' || s.hint === 'Укажи на слой заново') subtitle = s.hint
   if (s.adding) {
     heading = 'Выбрать ещё'
     subtitle = 'Щипок добавит · ладонь завершит'
   }
   if (s.drop) heading = 'Внутри ' + s.drop.name + (s.drop.line ? ' · Auto Layout' : '')
+  if (s.enclosed !== undefined && p?.tool === 'frame' && p.draft) {
+    const { width, height } = p.draft
+    heading =
+      'Фрейм ' +
+      width +
+      ' × ' +
+      height +
+      ' · ' +
+      (s.enclosed ? layersLabel(s.enclosed) + ' внутри' : 'пустой') +
+      (s.drop ? ' · ' + s.drop.name : '')
+  }
   if (s.target.reason && !p) subtitle = s.target.reason
   if (s.notice && !p && s.handle === undefined) {
     subtitle = s.notice

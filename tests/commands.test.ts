@@ -474,3 +474,21 @@ test('Три создания подряд · прерывание, возвра
   }
   assert.equal(created.length, 3)
 })
+
+test('Текст · пока загружается шрифт, ладонь другой руки не продлевает подтверждение', async () => {
+  for (const id of [2, 1]) {
+    const { h, menu, choose, feed, hand, release, created } = await scene()
+    let done!: () => void
+    Object.assign(h.figma, { loadFontAsync: () => new Promise<void>((resolve) => (done = resolve)) })
+    menu()
+    choose(5)
+    choose(0, true)
+    choose(41, true)
+    feed(7, hand('point', 0.2, 0.3))
+    await release()
+    feed(8, hand('open', 0.5, 0.5, id))
+    done()
+    await new Promise(setImmediate)
+    assert.equal(created.length, id === 1 ? 1 : 0)
+  }
+})

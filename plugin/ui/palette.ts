@@ -1,6 +1,6 @@
 import { colors, letters, keyTools, menus, titles, type Item, type Palette } from '../../shared/commands'
 import type { State } from '../../shared/types'
-import { keyLabel } from './feedback'
+import { keyLabel, layersLabel, copiesLabel } from './feedback'
 import { menuIcon } from './menuIcons'
 
 const el = (id: string) => document.getElementById(id)!
@@ -135,13 +135,13 @@ export function paletteView(p: Palette, s: State) {
       demo.style.gridTemplateRows = 'repeat(' + Math.ceil(count / columns) + ',1fr)'
       demo.style.gap = Math.min(14, Math.max(1, gap / 3), 65 / Math.ceil(count / columns)) + 'px'
       el('confirmValue').textContent =
-        'Исходный слой + ' + (count - 1) + ' коп. · ' + columns + ' в ряд · шаг ' + gap + ' px'
+        'Оригинал + ' + copiesLabel(count - 1) + ' · ' + columns + ' в ряд · шаг ' + gap + ' px'
       demo.classList.toggle('ready', !!p.armed)
     } else if (p.detail) el('confirmValue').textContent = p.detail
     else if (p.number !== undefined) el('confirmValue').textContent = p.number + ' px'
     else if (p.tool === 'listen') el('confirmValue').textContent = 'Например, «Закругление 16»'
     el('confirmChoice').textContent = p.grid
-      ? 'Grid · Auto Layout · ' + p.grid.count + ' шт.'
+      ? 'Grid · Auto Layout · ' + layersLabel(p.grid.count)
       : p.tool === 'voice' && s.target.name && !p.draft
         ? s.target.name
         : p.tool?.startsWith('slot')

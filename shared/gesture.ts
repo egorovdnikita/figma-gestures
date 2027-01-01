@@ -337,13 +337,16 @@ export class Gesture {
         this.progress = 0
         this.samples = []
       }
-      const released = hands.some(
-        (h) => h.pose === 'open' || h.pose === 'point' || (!layout && mode !== 'copy' && h.pose === 'two'),
-      )
+      // При разгибании большого пальца указательный часто распознаётся
+      // первым. Копию подтверждает только явно раскрытая исходная ладонь.
+      const released =
+        mode === 'copy'
+          ? hand.pose === 'open'
+          : hands.some((h) => h.pose === 'open' || h.pose === 'point' || (!layout && h.pose === 'two'))
       if (!released || hands.some((h) => h.pose === 'other' || h.pose === 'fist')) {
         this.releaseAt = undefined
         this.hint = 'Раскрой ладонь в кадре, чтобы завершить'
-        if (t - this.lastMatch >= 200) {
+        if (t - this.lastMatch >= (mode === 'copy' ? 320 : 200)) {
           this.lost()
           return 'lost'
         }

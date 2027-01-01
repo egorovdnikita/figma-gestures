@@ -8,7 +8,22 @@ export class Hold {
   progress = 0
   reset() {
     this.key = ''
+    this.skipped = 0
     this.progress = 0
+  }
+  // Временно сомнительная поза той же кисти не продвигает отмену.
+  // Срабатывание по-прежнему возможно только на кадре с кулаком.
+  private skipped = 0
+  bridgeFist(hand: Hand, time: number) {
+    if (
+      this.key !== 'fist' + hand.id ||
+      (hand.pose !== 'thumb' && hand.pose !== 'other') ||
+      time <= this.last ||
+      time - this.last > 100
+    )
+      return false
+    this.skipped = time - this.last
+    return true
   }
   check(key: string, time: number, duration: number) {
     if (!key) {
@@ -18,7 +33,8 @@ export class Hold {
     if (key !== this.key || time - this.last > 160 || time <= this.last) {
       this.since = time
       this.key = key
-    }
+    } else if (this.skipped) this.since += this.skipped
+    this.skipped = 0
     this.last = time
     this.progress = Math.min(1, (time - this.since) / duration)
     if (this.progress < 1) return false

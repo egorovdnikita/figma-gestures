@@ -94,6 +94,7 @@ export interface State {
   palette?: import('./commands').Palette
   handles?: number[][]
   handle?: number
+  enclosed?: number
   drop?: { name: string; box: Box; line?: Box }
   adding?: boolean
   listening?: boolean

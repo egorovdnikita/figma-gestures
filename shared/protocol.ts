@@ -160,6 +160,8 @@ function valid(dest: keyof Routes, b: Obj): boolean {
                 Number.isInteger(v[2]) &&
                 between(v[2], 0, 9),
             ))) &&
+        (b.enclosed === undefined ||
+          (typeof b.enclosed === 'number' && Number.isSafeInteger(b.enclosed) && b.enclosed >= 0)) &&
         (b.drop === undefined ||
           (obj(b.drop) &&
             box(b.drop.box) &&

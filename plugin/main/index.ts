@@ -23,7 +23,7 @@ import {
 import { Canvas } from './canvas'
 import { aimViewport } from './aim'
 import { PaletteGesture, type Choice } from './palette'
-import { perform } from './commands'
+import { perform, frameContents } from './commands'
 import { toPage } from './canvas'
 import { destination, reparent, dropTarget } from './nesting'
 import { controls, nearest, HandleDrag, type Handle, labels } from './handles'
@@ -92,6 +92,8 @@ function notice(message?: string, ms = 3000) {
 const actionHold = new Hold()
 const menuHold = new Hold()
 let palette: PaletteGesture | undefined
+let confirmingHand: number | undefined
+let contents: { parent: string; inside: ReturnType<typeof frameContents> } | undefined
 let ownSelection: string | undefined
 const emptyAfterFocus = new Hold()
 let autoHint = ''
@@ -224,6 +226,7 @@ function clear(wait = false) {
   forgetPoint()
   adding = false
   state.listening = undefined
+  contents = undefined
   palette = undefined
   menuHold.reset()
   state.palette = undefined
@@ -293,6 +296,7 @@ function render() {
   state.handles = undefined
   state.handle = undefined
   state.drop = undefined
+  state.enclosed = undefined
   state.hasSelection = figma.currentPage.selection.length > 0
   state.adding = adding || undefined
   if (state.active && state.handsFree) {
@@ -313,6 +317,11 @@ function render() {
       : moving && state.preview?.changed
         ? dropTarget(figma.currentPage.selection[0])
         : undefined
+    if (v?.tool === 'frame' && v.phase === 'drag' && b) {
+      const parent = dest?.parent ?? figma.currentPage
+      if (contents?.parent !== parent.id) contents = { parent: parent.id, inside: frameContents(parent) }
+      state.enclosed = contents.inside(b).length
+    } else contents = undefined
     if (dest) state.drop = { name: dest.parent.name, box: dest.box, line: dest.line }
   }
   layout(state)
@@ -358,6 +367,7 @@ function fail(e: unknown) {
 }
 function lose(resetGesture = true) {
   if (hovered) lastCommand = 'aimLost'
+  else if (state.handsFree && pointedAt && !snap) lastCommand = 'pointLost'
   forgetPoint()
   direct?.lost()
   menuHold.reset()
@@ -405,9 +415,14 @@ function route(m: Frame): Frame | undefined {
     canvas.reset()
     lastCommand = 'aimLost'
   }
-  if (lastCommand === 'aimLost') {
+  if (!snap && state.mode === 'select' && pointedAt && time - pointedAt > 350 && !hovered && !adding) {
+    pointedAt = 0
+    canvas.reset()
+    lastCommand = 'pointLost'
+  }
+  if (lastCommand === 'aimLost' || lastCommand === 'pointLost') {
     if (hands.length === 1 && (h.pose === 'other' || h.pose === 'pinch')) {
-      autoHint = 'Укажи на ручку заново'
+      autoHint = lastCommand === 'aimLost' ? 'Укажи на ручку заново' : 'Укажи на слой заново'
       return
     }
     lastCommand = ''
@@ -424,6 +439,10 @@ function route(m: Frame): Frame | undefined {
   const ids = hands.map((x) => x.id).join(',')
   const fist = hands.length === 1 && h.pose === 'fist'
   const parent = !snap && hands.length === 2 && hands.every((x) => x.pose === 'point')
+  if (hands.length === 1 && actionHold.bridgeFist(h, time)) {
+    autoHint = snap ? 'Удержи кулак, чтобы отменить' : 'Удержи кулак для паузы'
+    return
+  }
   if (fist || parent) {
     forgetPoint()
     const command = fist ? 'pause' : 'parent'
@@ -439,11 +458,9 @@ function route(m: Frame): Frame | undefined {
       direct?.lost()
     }
     if (snap) autoHint = 'Удержи кулак, чтобы отменить'
-    if (actionHold.check(command + ids, time, fist && snap ? 320 : 700)) {
+    if (actionHold.check((fist ? 'fist' : command) + ids, time, fist && snap ? 320 : 700)) {
       if (fist && snap) {
-        clear()
-        refresh()
-        notice('Изменение отменено', 650)
+        closeMenu('Изменение отменено')
         return
       }
       if (fist) {
@@ -618,7 +635,7 @@ function closeMenu(message?: string) {
   refresh()
   notice(message, 1800)
 }
-async function runChoice(menu: PaletteGesture, choice: Choice) {
+async function runChoice(menu: PaletteGesture, choice: Choice, handId: number) {
   const version = selectionVersion
   const page = figma.currentPage.id
   const valid = () =>
@@ -632,6 +649,7 @@ async function runChoice(menu: PaletteGesture, choice: Choice) {
     Date.now() - last <= 200
   const before = figma.currentPage.selection.map((n) => n.id).join(',')
   busy = true
+  confirmingHand = handId
   try {
     if (!valid()) {
       closeMenu('Повтори команду')
@@ -671,6 +689,7 @@ async function runChoice(menu: PaletteGesture, choice: Choice) {
   } catch (error) {
     if (palette === menu) closeMenu(error instanceof Error ? error.message : 'Команда недоступна')
   } finally {
+    confirmingHand = undefined
     busy = false
     render()
   }
@@ -726,7 +745,7 @@ function commands(m: Frame & { partial?: true; edgeIds?: number[] }) {
   const result = palette.update(m)
   if (result === 'cancel')
     closeMenu(palette.view.lesson?.step === 3 ? 'Получилось · выбери слой на холсте' : 'Меню закрыто')
-  else if (result) void runChoice(palette, result)
+  else if (result) void runChoice(palette, result, m.hands[0].id)
   return true
 }
 function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
@@ -1212,13 +1231,17 @@ async function handle(m: Command) {
         break
       }
       if (busy) {
-        if (m.time > (state.frameTime || 0)) {
-          const present = palette
-            ? !m.partial && !m.edgeIds && m.hands.length === 1 && m.hands[0].pose === 'open'
-            : gesture.hasHands(m.hands)
-          if (m.time - last > 200 || !present) lose()
-          else if (state.tracking) last = m.time
-        }
+        const age = Date.now() - m.time
+        if (age > 250 || age < -50 || m.time <= (state.frameTime || 0)) return
+        state.frameTime = m.time
+        const present =
+          !m.partial &&
+          !m.edgeIds?.length &&
+          (palette
+            ? m.hands.length === 1 && m.hands[0].id === confirmingHand && m.hands[0].pose === 'open'
+            : gesture.hasHands(m.hands))
+        if (m.time - last > 200 || !present) lose()
+        else if (state.tracking) last = m.time
         return
       }
       frame(m)

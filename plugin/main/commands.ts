@@ -21,6 +21,39 @@ const shapeNames = {
   text: 'Text',
 }
 const font: FontName = { family: 'Inter', style: 'Regular' }
+// На время жеста сохраняем границы соседей в координатах страницы.
+// При создании читаем слой заново, включая защиту координат и маски.
+export function frameContents(parent: PageNode | FrameNode) {
+  const children = parent.children
+  const items =
+    (parent.type === 'PAGE' || parent.layoutMode === 'NONE') &&
+    !children.some((n) => 'isMask' in n && n.isMask)
+      ? children.flatMap((n, index) => {
+          if (
+            !eligible(n) ||
+            !n.absoluteTransform ||
+            'x' in (n.boundVariables ?? {}) ||
+            'y' in (n.boundVariables ?? {})
+          )
+            return []
+          const world = n.absoluteTransform,
+            { width, height } = n
+          const range = ([a, b, c]: Transform[number]) => [
+            c + Math.min(0, a * width) + Math.min(0, b * height),
+            c + Math.max(0, a * width) + Math.max(0, b * height),
+          ]
+          const [left, right] = range(world[0]),
+            [top, bottom] = range(world[1])
+          return [{ n, index, world, local: n.relativeTransform, left, right, top, bottom }]
+        })
+      : []
+  return (box: Box) =>
+    items.filter(
+      (n) =>
+        n.left >= box.x && n.top >= box.y && n.right <= box.x + box.width && n.bottom <= box.y + box.height,
+    )
+}
+
 function create(tool: Shape, box: Box, content: string) {
   const page = figma.currentPage
   const selection = page.selection
@@ -35,28 +68,7 @@ function create(tool: Shape, box: Box, content: string) {
     tool === 'frame' ? box : undefined,
   )
   const parent = dest?.parent ?? page
-  const enclosed =
-    tool === 'frame' &&
-    (parent.type === 'PAGE' || parent.layoutMode === 'NONE') &&
-    !parent.children.some((n) => 'isMask' in n && n.isMask)
-      ? parent.children.flatMap((n, index) => {
-          if (
-            !eligible(n) ||
-            !n.absoluteTransform ||
-            'x' in (n.boundVariables ?? {}) ||
-            'y' in (n.boundVariables ?? {})
-          )
-            return []
-          const world = n.absoluteTransform
-          for (const x of [0, n.width])
-            for (const y of [0, n.height]) {
-              const u = world[0][0] * x + world[0][1] * y + world[0][2] - box.x
-              const v = world[1][0] * x + world[1][1] * y + world[1][2] - box.y
-              if (u < 0 || v < 0 || u > box.width || v > box.height) return []
-            }
-          return [{ n, index, world, local: n.relativeTransform }]
-        })
-      : []
+  const enclosed = tool === 'frame' ? frameContents(parent)(box) : []
   const names = new Set((dest?.parent ?? page).children.map((n) => n.name))
   let i = 1
   while (names.has(base + ' ' + i)) i++

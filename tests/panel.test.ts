@@ -253,3 +253,18 @@ test('Размещение текста · одна подсказка для к
     assert.doesNotMatch(menuCue({ ...p, armed }, 1).join(' '), /щип/i)
   assert.equal(menuCue({ ...p, tool: 'rect', armed: true }, 1)[0], 'pinch')
 })
+
+test('Фрейм и сетка · до создания видно число слоёв и новых копий', async () => {
+  const { layersLabel, copiesLabel, menuCue } = await import('../plugin/ui/feedback')
+  assert.deepEqual([1, 2, 11, 21, 24].map(layersLabel), [
+    '1 слой',
+    '2 слоя',
+    '11 слоёв',
+    '21 слой',
+    '24 слоя',
+  ])
+  assert.deepEqual([1, 3, 11].map(copiesLabel), ['1 копия', '3 копии', '11 копий'])
+  const cue = menuCue({ menu: 'repeat', phase: 'menu', index: 5, armed: true, progress: 0, hint: '' }, 1)
+  assert.match(cue[1], /12 слоёв/)
+  assert.match(cue[2], /11 копий/)
+})

@@ -841,3 +841,37 @@ test('Свежие кадры без метки края · прежний же�
       else assert.equal(h.page.children.length, 2)
     }
 })
+
+test('Потеря указателя вне ручки не превращает щипок выбора в перенос предыдущего слоя', async () => {
+  for (const interruption of ['empty', 'other']) {
+    const { h, hold } = await setup()
+    hold(5, hand('point', 0.75))
+    assert.equal(h.state.handle, undefined)
+    if (interruption === 'empty') hold(2)
+    else hold(10, hand('other'))
+    hold(10, pinch)
+    hold(6, hand('pinch', 0.63))
+    hold(7, open)
+    assert.equal(h.card.x, 0, interruption)
+    assert.equal(h.commits, 0)
+  }
+})
+test('Копия · раскрытие с промежуточной неопределённой позой, затем явная ладонь', async () => {
+  for (const pose of ['other', 'point'] as const) {
+    const { h, hold } = await setup()
+    Object.assign(h.card, {
+      clone() {
+        const c = { ...h.card, id: 'copy' }
+        h.page.children = [h.card, c]
+        return c
+      },
+    })
+    hold(18, thumb)
+    hold(6, hand(pose))
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 0, pose)
+    hold(6, open)
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 1, pose)
+  }
+})

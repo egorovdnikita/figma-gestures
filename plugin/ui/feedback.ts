@@ -3,6 +3,15 @@ import { pointingArea } from '../../controller/tracking'
 import { fit } from '../../controller/visual'
 import type { Example } from '../../controller/examples'
 
+function quantity(n: number, one: string, few: string, many: string) {
+  const digit = n % 10
+  const noun =
+    n % 100 >= 11 && n % 100 <= 14 ? many : digit === 1 ? one : digit >= 2 && digit <= 4 ? few : many
+  return n + ' ' + noun
+}
+export const layersLabel = (n: number) => quantity(n, 'слой', 'слоя', 'слоёв')
+export const copiesLabel = (n: number) => quantity(n, 'копия', 'копии', 'копий')
+
 // Сетка размечена в координатах кадра, а не растянутого окна камеры.
 export function reachBox(width: number, height: number) {
   const map = fit(1600, 900, width, height)
@@ -69,7 +78,11 @@ export function menuCue(p: Palette, hands: number): Prompt {
   }
   if (p.menu === 'repeat' && p.armed && p.index !== undefined && p.index < 6) {
     const n = Number(menus.repeat[p.index].slice(4))
-    return ['pinch', 'Предпросмотр Grid · ' + n + ' слоёв', 'Оригинал + ' + (n - 1) + ' коп. · Auto Layout']
+    return [
+      'pinch',
+      'Предпросмотр Grid · ' + layersLabel(n),
+      'Оригинал + ' + copiesLabel(n - 1) + ' · Auto Layout',
+    ]
   }
   if (p.armed && p.index !== undefined)
     return ['pinch', p.labels?.[p.index] || titles[menus[p.menu][p.index]], 'Сделай щипок, чтобы выбрать']
