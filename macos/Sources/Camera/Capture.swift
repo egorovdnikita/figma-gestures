@@ -20,11 +20,23 @@ enum Adapter {
     default: return nil
     }
     guard let p = try? o.recognizedPoints(.all) else { return nil }
-    var joints = [[Double]]()
-    for key in order {
+    return pack(side: side) { key in
       guard let j = p[key], j.confidence > 0 else { return nil }
-      joints.append([j.location.x, 1 - j.location.y, Double(j.confidence)])
+      return (j.location, Double(j.confidence))
     }
+  }
+
+  static func pack(
+    side: String, point: (VNHumanHandPoseObservation.JointName) -> (CGPoint, Double)?
+  ) -> Pose? {
+    // Нулевая уверенность обозначает пропуск. Индексы остальных суставов не сдвигаются.
+    let joints: [[Double]] = order.map { key in
+      guard let (p, score) = point(key), p.x.isFinite, p.y.isFinite, score > 0 else {
+        return [0, 0, 0]
+      }
+      return [p.x, 1 - p.y, score]
+    }
+    guard joints.contains(where: { $0[2] > 0 }) else { return nil }
     return Pose(side: side, joints: joints)
   }
 }

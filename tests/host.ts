@@ -65,7 +65,7 @@ export async function host(
   const figma = {
     clientStorage,
     currentPage: page,
-    viewport: { zoom: 1, bounds: { x: 0, y: 0, width: 1000, height: 500 } },
+    viewport: { zoom: 1, center: { x: 500, y: 250 }, bounds: { x: 0, y: 0, width: 1000, height: 500 } },
     showUI: (_html: string, size: { width: number; height: number }) => sizes.push([size.width, size.height]),
     on,
     commitUndo: () => {

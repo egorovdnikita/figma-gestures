@@ -219,8 +219,17 @@ function pairing() {
 }
 function sample(s: Sample) {
   const now = performance.now()
-  const observations = tracker.update(s.detections, s.width, s.height, now)
-  const hands = observations.map((o) => o.hand)
+  const allowPartial = state?.active && state.handsFree && (state.preview || state.mode === 'browse')
+  const observations = tracker.update(
+    s.detections,
+    s.width,
+    s.height,
+    now,
+    allowPartial ? s.fragments : undefined,
+  )
+  const visible = [...observations, ...tracker.partials].sort((a, b) => a.hand.id - b.hand.id)
+  const partial = tracker.partials.length > 0
+  const hands = visible.map((o) => o.hand)
   if (session.stage === 'ready') text('pairStats', pairs.observe(hands, tracker.overlap, now))
   const pinches = hands.filter((h) => h.pose === 'pinch').length
   handCount = hands.length
@@ -235,13 +244,14 @@ function sample(s: Sample) {
       get('stageView').style.setProperty('--inset', inset)
     const edge =
       state?.active && !tracker.overlap
-        ? observations.map((o) => nearestEdge(o.points, s.width, s.height, 0.075)).find(Boolean)
+        ? (tracker.partials[0]?.edge ??
+          observations.map((o) => nearestEdge(o.points, s.width, s.height, 0.075)).find(Boolean))
         : undefined
     if (edge) get('camera').dataset.edge = edge
     else delete get('camera').dataset.edge
     text('cameraInfo', gripCount)
     view.draw(
-      observations.map((o) => o.points),
+      visible.map((o) => o.points),
       hands,
       tracker.calibration.stage,
       now,
@@ -270,20 +280,23 @@ function sample(s: Sample) {
     send({ type: 'blur' })
     return
   }
-  gripHint =
-    hands.length === 2 && pinches === 2
+  gripHint = partial
+    ? ''
+    : hands.length === 2 && pinches === 2
       ? 'Размер · оба щипка. Удержи 0,2 с'
       : hands.length === 2 && pinches === 1
         ? secondPinchHint(observations)
         : hands.length === 2
           ? 'Ладони — масштаб. Два щипка — размер слоя'
           : ''
-  const power = focused && !state.preview && hands.length === 2 && hands.every((h) => h.pose === 'fist')
+  const power =
+    !partial && focused && !state.preview && hands.length === 2 && hands.every((h) => h.pose === 'fist')
   if (offHold.check(power ? hands.map((h) => h.id).join(',') : '', now, 1500)) {
     link.disconnect()
     return
   }
-  const palm = focused && autoStart && !state.active && hands.length === 1 && hands[0].pose === 'open'
+  const palm =
+    !partial && focused && autoStart && !state.active && hands.length === 1 && hands[0].pose === 'open'
   if (startHold.check(palm ? String(hands[0].id) : '', now, 450)) {
     send({ type: 'handsFree' })
     return
@@ -299,6 +312,7 @@ function sample(s: Sample) {
   send({
     type: 'frame',
     time: s.time,
+    partial: partial || undefined,
     hands: state.active ? hands.filter((h) => !edgeIds.includes(h.id)) : [],
     edgeIds: state.active && edgeIds.length ? edgeIds : undefined,
   })

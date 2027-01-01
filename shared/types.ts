@@ -74,7 +74,7 @@ export type Command =
   | { type: 'moveSelection'; token: number; step: number }
   | { type: 'compact'; compact: boolean }
   | { type: 'mode'; mode: Mode; axis: Axis; step: number }
-  | ({ type: 'frame'; edgeIds?: number[] } & Frame)
+  | ({ type: 'frame'; edgeIds?: number[]; partial?: true } & Frame)
 export interface State {
   type: 'state'
   frameTime?: number

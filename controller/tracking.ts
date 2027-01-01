@@ -1,4 +1,5 @@
 import { edgeGraceMs, type Hand, type PinchRange } from '../shared/types'
+import { continueHand, type Continuation, type Fragment, type Visible } from './partial'
 import { conflict } from './overlap'
 
 export type Point = { x: number; y: number }
@@ -15,6 +16,7 @@ type Track = {
   at: number
   pose: Hand['pose']
   edge?: Edge
+  fragment?: Visible
   missed: boolean
   lastPinch?: number
 }
@@ -64,6 +66,21 @@ function nearbyPalm(previous: Point[], raw: Point[], width: number, height: numb
   if (ratio < 0.65 || ratio > 1.55) return false
   const reach = Math.min(height * 0.15, span * 0.9)
   return [0, 5, 9, 17].every((i) => distance(previous[i], { x: 1 - raw[i].x, y: raw[i].y }) < reach)
+}
+
+// При возвращении запястья сверяем четыре костяшки с последним видимым
+// участком. Скачок масштаба или подмена кисти требует нового захвата.
+function fromFragment(previous: Visible, raw: Point[], width: number, height: number) {
+  const span = (a: Point, b: Point) => Math.hypot((a.x - b.x) * width, (a.y - b.y) * height)
+  const palm = span(previous[5]!, previous[17]!)
+  const ratio = span(raw[5], raw[17]) / palm
+  if (ratio < 0.65 || ratio > 1.55) return false
+  const dx = 1 - raw[9].x - previous[9]!.x,
+    dy = raw[9].y - previous[9]!.y
+  if (Math.hypot(dx * width, dy * height) > Math.min(height * 0.15, palm * 0.9)) return false
+  return [5, 13, 17].every(
+    (i) => !previous[i] || span(previous[i], { x: 1 - raw[i].x - dx, y: raw[i].y - dy }) < 0.5 * palm,
+  )
 }
 
 function clamp(x: number, min = 0, max = 1) {
@@ -144,18 +161,39 @@ export class Calibration {
 export class Tracker {
   overlap = false
   edgeIds: number[] = []
+  partials: Continuation[] = []
   private previousTime = -Infinity
   private tracks = new Map<string, Track>()
   private contact?: { id: number; peer: number; since: number; last: number; frames: number }
   private next = 1
   readonly calibration = new Calibration()
 
-  update(detections: Detection[], width: number, height: number, at: number): Observed[] {
+  update(
+    detections: Detection[],
+    width: number,
+    height: number,
+    at: number,
+    fragments: Fragment[] = [],
+  ): Observed[] {
     const continuous = at > this.previousTime && at - this.previousTime <= 200
     this.previousTime = at
     this.edgeIds = []
+    this.partials = []
+    const input = [...detections, ...fragments]
+    const duplicate = input.length === 2 && input[0].side === input[1].side
+    if (duplicate && fragments.length) detections = []
     this.overlap = conflict(detections, width, height, at, this.tracks)
-    if (this.overlap && detections[0]?.side !== detections[1]?.side) detections = []
+    if (fragments.length && input.length === 2) {
+      const [a, b] = input.map((d) => d.points)
+      if (
+        duplicate ||
+        !a[9] ||
+        !b[9] ||
+        Math.hypot((a[9].x - b[9].x) * width, (a[9].y - b[9].y) * height) < 0.2 * height
+      )
+        this.overlap = true
+    }
+    if (this.overlap && (fragments.length || detections[0]?.side !== detections[1]?.side)) detections = []
     const observed: Observed[] = []
     let candidate: Observed | undefined
     const active = new Map<string, Track>()
@@ -171,13 +209,18 @@ export class Tracker {
 
       const prior = this.tracks.get(side)
       const dt = prior ? at - prior.at : Infinity
-      const returning = prior?.missed || dt > 180
+      const returning = prior?.missed || dt > 180 || !!prior?.fragment
       const edge = continuous && !this.overlap && prior?.missed && prior.edge && dt <= edgeGraceMs
       const same =
         prior &&
         dt > 0 &&
         ((edge && edgeReturn(prior, raw, width, height)) ||
-          (dt <= trackLifetime &&
+          (prior.fragment &&
+            !prior.missed &&
+            dt <= 180 &&
+            fromFragment(prior.fragment, raw, width, height)) ||
+          (!prior.fragment &&
+            dt <= trackLifetime &&
             (returning
               ? nearbyPalm(prior.points, raw, width, height)
               : Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18)))
@@ -292,12 +335,28 @@ export class Tracker {
       }
     }
     this.checkSecondPinch(observed, candidate, at)
+    if (continuous && !this.overlap && !duplicate && this.calibration.ready) {
+      for (const { side, points } of fragments) {
+        const prior = this.tracks.get(side)
+        if (!prior || prior.missed || at - prior.at > 160) continue
+        const next = continueHand(points, prior, width, height, at - prior.at, this.calibration.pinchRange[1])
+        if (!next) continue
+        this.partials.push(next)
+        active.set(side, {
+          ...prior,
+          fragment: next.points,
+          edge: next.edge,
+          at,
+          lastPinch: prior.pose === 'pinch' ? at : undefined,
+        })
+      }
+    }
     // Сохраняем только данные для сопоставления. Невидимую кисть в
     // observed не добавляем, срок отсчитываем от последней реальной точки.
     for (const [side, track] of this.tracks) {
       const edge = continuous && !this.overlap ? track.edge : undefined
       if (active.has(side) || at <= track.at || at - track.at > (edge ? edgeGraceMs : trackLifetime)) continue
-      if (detections.filter((d) => d.side === side).length > 1) continue
+      if (duplicate && input[0].side === side) continue
       if (edge) this.edgeIds.push(track.id)
       active.set(side, { ...track, edge, missed: true })
     }

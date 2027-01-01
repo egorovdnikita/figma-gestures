@@ -652,3 +652,180 @@ test('Выход синтетических точек за край → пус�
   feed(10, 104, fingers)
   assert.equal(h.commits, 1)
 })
+
+async function edgeScene() {
+  const { host } = await import('./host')
+  const { observation } = await import('../shared/camera')
+  let time = 100000
+  const h = await host(() => time)
+  for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
+  const tracker = new Tracker()
+  tracker.calibration.useRange()
+  function feed(n: number, input: Detection, dy: number, missing: number[] = [], second?: Detection) {
+    for (let i = 0; i < n; i++) {
+      const data = observation({
+        time: (time += 40),
+        width: 1280,
+        height: 720,
+        hands: [input, ...(second ? [second] : [])].map((d, k) => ({
+          side: d.side,
+          joints: d.points.map((p, j) =>
+            !k && missing.includes(j) ? [0, 0, 0] : [p.x, p.y + (k ? 0 : dy / 720), 0.98],
+          ),
+        })),
+      })
+      const full = tracker.update(data.detections, 1280, 720, time, data.fragments)
+      const hands = [...full, ...tracker.partials].map((o) => o.hand).sort((a, b) => a.id - b.id)
+      h.send({
+        type: 'frame',
+        time,
+        hands,
+        partial: tracker.partials.length ? true : undefined,
+        edgeIds: tracker.edgeIds.length ? tracker.edgeIds : undefined,
+      })
+      h.events.timer()
+    }
+  }
+  return { tracker, h, feed, advance: () => (time += 40) }
+}
+
+test('Верх и низ · два пальца меняют значение за краем без смены режима или записи', async () => {
+  for (const dir of [-1, 1]) {
+    const { tracker, h, feed } = await edgeScene()
+    const pair = hand()
+    fold(pair, 16, 20)
+    const start = dir < 0 ? -264 : 164
+    feed(10, pair, start)
+    assert.equal(h.state.mode, 'padding')
+    const initial = h.state.preview!.value
+    feed(10, pair, start + dir * 60)
+    const part = tracker.partials[0]
+    assert.equal(part.edge, dir < 0 ? 'top' : 'bottom')
+    assert.equal(part.hand.pose, 'two')
+    assert.equal(part.points[dir < 0 ? 8 : 0], null)
+    assert.ok(Math.abs(h.state.dial! + dir) < 0.05)
+    assert.notEqual(h.state.preview?.value, initial)
+    assert.equal(h.state.edgeRemaining, undefined)
+    assert.equal(h.commits, 0)
+    feed(10, pair, start)
+    assert.equal(tracker.partials.length, 0)
+    assert.ok(Math.abs(h.state.dial!) < 0.05)
+    assert.equal(h.state.preview?.value, initial)
+    assert.equal(h.commits, 0)
+  }
+})
+
+test('Перенос Card вверх и вниз с 11 видимыми суставами, затем отпускание полной кистью', async () => {
+  for (const dir of [-1, 1]) {
+    const { tracker, h, feed } = await edgeScene()
+    const grip = example(pinch)
+    if (dir < 0) grip.points.forEach((p) => (p.y = 1 - p.y))
+    const start = dir < 0 ? -275 : 275
+    feed(10, grip, start)
+    const y = h.card.y
+    feed(10, grip, start + dir * 50, [0, 1, 2, 11, 12, 14, 15, 16, 19, 20])
+    assert.equal(tracker.partials[0]?.points.filter(Boolean).length, 11)
+    assert.ok((h.card.y - y) * dir > 20)
+    const end = h.card.y
+    feed(10, grip, start + dir * 75, [0, 1, 2, 11, 12, 14, 15, 16, 19, 20])
+    assert.ok((h.card.y - end) * dir > 10)
+    assert.equal(h.commits, 0)
+    const release = example(fingers)
+    if (dir < 0) release.points.forEach((p) => (p.y = 1 - p.y))
+    feed(10, release, start)
+    assert.equal(h.commits, 1)
+  }
+})
+
+test('Ненадёжный щипок и перекрытие у края не двигают Card и не подтверждают перенос', async () => {
+  for (const why of ['tip', 'side', 'overlap', 'jump', 'duplicate', 'release']) {
+    const { tracker, h, feed } = await edgeScene()
+    const grip = example(pinch)
+    feed(10, grip, 278)
+    const y = h.card.y
+    if (why === 'side') grip.side = 'Left'
+    if (why === 'jump') grip.points.forEach((p) => (p.x += 0.23))
+    if (why === 'release') grip.points[4].x -= 0.1
+    feed(
+      6,
+      grip,
+      320,
+      why === 'tip' ? [8] : [],
+      why === 'duplicate'
+        ? grip
+        : why === 'overlap'
+          ? { ...grip, side: 'Left', points: grip.points.map((p) => ({ ...p, y: p.y + 277 / 720 })) }
+          : undefined,
+    )
+    assert.equal(tracker.partials.length, 0, why)
+    assert.equal(h.card.y, y, why)
+    assert.equal(h.commits, 0, why)
+  }
+})
+
+test('Неполная кисть не запускает правку, не калибрует и не подтверждает отпускание', async () => {
+  const { tracker, h, feed, advance } = await edgeScene()
+  feed(12, example(pinch), 320)
+  assert.equal(tracker.partials.length, 0)
+  assert.equal(h.state.preview, undefined)
+  feed(12, example(pinch), 280)
+  assert.ok(h.state.preview)
+  for (let i = 0; i < 8; i++) {
+    h.send({
+      type: 'frame',
+      time: advance(),
+      partial: true,
+      hands: [{ id: 1, x: 0.4, y: 0.8, pose: 'open', angle: 0, spread: 0.2 }],
+    })
+    h.events.timer()
+  }
+  assert.ok(h.state.edgeRemaining)
+  assert.equal(h.commits, 0)
+  const cal = new Tracker()
+  const input = hand()
+  detect(cal, input)
+  for (let t = 40; t <= 800; t += 40) {
+    cal.update([], 1280, 720, t, [
+      { side: 'Right', points: input.points.map((p, i) => (i === 0 ? null : p)) },
+    ])
+    assert.deepEqual(cal.partials, [])
+  }
+  assert.equal(cal.calibration.stage, 0)
+})
+
+test('Два щипка · частичное запястье не переключает размер на перенос', async () => {
+  const { tracker, h, feed } = await edgeScene()
+  const left = example(pinch, 'Left', -260)
+  const right = example(pinch, 'Right', 260)
+  feed(14, right, 275, [], left)
+  assert.equal(h.state.mode, 'size')
+  const value = h.state.preview!.value
+  for (let j = 0; j < 4; j++) {
+    right.points.forEach((p) => (p.x += 25 / 1280))
+    feed(4, right, 325, [], left)
+  }
+  assert.equal(tracker.partials.length, 1)
+  assert.equal(h.state.mode, 'size')
+  assert.equal(h.state.edgeRemaining, undefined)
+  assert.ok(h.state.preview?.changed)
+  assert.notEqual(h.state.preview?.value, value)
+  assert.equal(h.commits, 0)
+})
+
+test('Ладонь за краем продолжает обзор, слабая точка в центре и подмена кисти исключают захват', async () => {
+  const { tracker, h, feed } = await edgeScene()
+  const palm = hand()
+  feed(10, palm, -260)
+  const before = h.figma.viewport.center.y
+  feed(8, palm, -320)
+  assert.equal(tracker.partials[0]?.hand.pose, 'open')
+  assert.notEqual(h.figma.viewport.center.y, before)
+  const id = tracker.partials[0].hand.id
+  palm.points.forEach((p) => (p.y -= 260 / 720))
+  palm.points[17].x -= 0.18
+  assert.notEqual(detect(tracker, palm, 100760).hand.id, id)
+  const grip = example(pinch)
+  feed(12, grip, 0)
+  feed(4, grip, 15, [0])
+  assert.deepEqual(tracker.partials, [])
+})

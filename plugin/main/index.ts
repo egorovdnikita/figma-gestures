@@ -83,12 +83,14 @@ let pairedAt = 0
 
 let edgeUntil = 0
 let zoomPair: number[] = []
+let browsing: number[] = []
 let moving: ReturnType<typeof liveMove> | undefined
 let fineUntil = 0,
   fine = false
 function clear(wait = false) {
   edgeUntil = 0
   zoomPair = []
+  browsing = []
   pointerSamples.length = 0
   actionHold.reset()
   autoHint = ''
@@ -348,7 +350,7 @@ function route(m: Frame): Frame | undefined {
   }
   return m
 }
-function frame(m: Frame & { edgeIds?: number[] }) {
+function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
   const age = Date.now() - m.time
   if (!state.active || busy || age > 250 || age < -50 || m.time < started || m.time <= (state.frameTime || 0))
     return
@@ -388,14 +390,36 @@ function frame(m: Frame & { edgeIds?: number[] }) {
     return
   }
   emptyAfterFocus.reset()
+  // Частичная кисть может только вести уже захваченный инструмент.
+  // Запуск, смена инструмента, отпускание и команды требуют полной кисти.
+  if (m.partial) {
+    const continuing =
+      snap &&
+      !edgeUntil &&
+      gesture.phase === 'drag' &&
+      gesture.start.every((h) => m.hands.some((p) => p.id === h.id && p.pose === h.pose)) &&
+      ['move', 'size', 'rotate', 'gap', 'padding', 'radius'].includes(state.mode)
+    const navigating =
+      state.mode === 'browse' &&
+      state.tracking &&
+      browsing.length === m.hands.length &&
+      m.hands.every((h) => h.pose === 'open' && browsing.includes(h.id))
+    if (!state.handsFree || (!continuing && !navigating)) {
+      if (snap && !edgeUntil) edgeUntil = m.time + edgeGraceMs
+      lose()
+      return
+    }
+    actionHold.reset()
+  }
   state.tracking = true
-  if (state.handsFree) {
+  if (state.handsFree && !m.partial) {
     const input = route(m)
     if (!input) return
     m = input
   }
   if (isCanvas()) {
     if (state.mode === 'browse') {
+      browsing = m.hands.map((h) => h.id)
       zoomPair =
         m.hands.length === 2 && m.hands.every((h) => h.pose === 'open') ? m.hands.map((h) => h.id) : []
       canvas.browse(m, figma.viewport)

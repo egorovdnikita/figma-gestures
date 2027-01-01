@@ -1,6 +1,7 @@
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hmac } from '@noble/hashes/hmac.js'
+import type { Fragment } from '../controller/partial'
 import type { Detection } from '../controller/tracking'
 
 const encoder = new TextEncoder(),
@@ -25,6 +26,7 @@ export interface Sample {
   width: number
   height: number
   detections: Detection[]
+  fragments?: Fragment[]
   jpeg?: string
 }
 const valid = (x: unknown): x is number => typeof x === 'number' && x >= 0 && x <= 1
@@ -43,6 +45,7 @@ export function observation(s: any): Sample {
   )
     throw Error('sample')
   const detections: Detection[] = []
+  const fragments: Fragment[] = []
   for (const h of s.hands) {
     if (
       !h ||
@@ -56,17 +59,14 @@ export function observation(s: any): Sample {
     )
       throw Error('joints')
     // Vision даёт категорию стороны, а уверенность относится к отдельным точкам.
-    // Если точка выходит за край кадра, теряем только эту кисть, сохраняя сеанс.
-    if (
-      h.joints.some(
-        ([x, y, score]: number[], i: number) =>
-          !valid(x) || !valid(y) || score < ([0, 4, 5, 8, 9, 12, 17].includes(i) ? 0.35 : 0.15),
-      )
+    // Пропуск остаётся пропуском и никогда не превращается в точку (0, 0).
+    const points = h.joints.map(([x, y, score]: number[], i: number) =>
+      valid(x) && valid(y) && score >= ([0, 4, 5, 8, 9, 12, 17].includes(i) ? 0.35 : 0.15) ? { x, y } : null,
     )
-      continue
-    detections.push({ side: h.side, score: 1, points: h.joints.map(([x, y]: number[]) => ({ x, y })) })
+    if (points.includes(null)) fragments.push({ side: h.side, points })
+    else detections.push({ side: h.side, score: 1, points })
   }
-  return { width: s.width, height: s.height, time: s.time, detections, jpeg: s.jpeg }
+  return { width: s.width, height: s.height, time: s.time, detections, fragments, jpeg: s.jpeg }
 }
 export function authenticate(key: Uint8Array, hello: string) {
   if (key.length !== 32 || !/^gc2\.[A-Za-z0-9+/]{43}=$/.test(hello)) throw Error('version')

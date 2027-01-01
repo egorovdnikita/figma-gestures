@@ -17,17 +17,17 @@ export function validRange(v: unknown): v is PinchRange {
 }
 function frame(b: Obj) {
   return (
-    (b.edgeIds === undefined
-      ? exact(b, 'type hands time')
-      : exact(b, 'type hands time edgeIds') &&
-        Array.isArray(b.edgeIds) &&
+    exact(b, 'type hands time' + (b.partial === true ? ' partial' : '') + (b.edgeIds ? ' edgeIds' : '')) &&
+    (b.edgeIds === undefined ||
+      (Array.isArray(b.edgeIds) &&
         b.edgeIds.length > 0 &&
         b.edgeIds.length <= 2 &&
         b.edgeIds.every(id) &&
-        new Set(b.edgeIds).size === b.edgeIds.length) &&
+        new Set(b.edgeIds).size === b.edgeIds.length)) &&
     id(b.time) &&
     Array.isArray(b.hands) &&
     b.hands.length <= 2 &&
+    (!b.partial || b.hands.length > 0) &&
     b.hands.every(
       (h: any) =>
         obj(h) &&

@@ -44,6 +44,13 @@ func tests() throws {
     Adapter.order.count == 21 && Set(Adapter.order).count == 21 && Adapter.order[4] == .thumbTip
       && Adapter.order[8] == .indexTip && Adapter.order[12] == .middleTip
       && Adapter.order[16] == .ringTip && Adapter.order[20] == .littleTip, "суставы")
+  let clipped = Adapter.pack(side: "Left") { key in
+    key == .wrist || key == .middleTip ? nil : (CGPoint(x: 0.25, y: 0.75), 0.9)
+  }
+  check(clipped?.joints.count == 21 && clipped?.joints[0][2] == 0
+    && clipped?.joints[12][2] == 0 && clipped?.joints[13] == [0.25, 0.25, 0.9],
+    "пропуски не сдвигают точки")
+  check(Adapter.pack(side: "Right", point: { _ in nil }) == nil, "нет точек")
   check(randomBytes() != root, "разные сеансы")
   print("Swift · проверки протокола и Vision прошли")
 }

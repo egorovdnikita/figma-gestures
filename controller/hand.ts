@@ -1,3 +1,4 @@
+import type { Visible } from './partial'
 import type { Point } from './tracking'
 
 type Paint = { blue: string; ink: string; page: string }
@@ -42,33 +43,37 @@ function bridge(path: Path2D, a: Joint, b: Joint) {
   })
   polygon(path, [edge(a, 1), edge(b, 1), edge(b, -1), edge(a, -1)])
 }
-function silhouette(points: Point[], width: number) {
+function silhouette(points: Visible, width: number) {
   const path = new Path2D()
-  const joints = points.map((p, i) => ({ ...p, r: Math.max(2.2, width * radii[i]) }))
-  for (const { x, y, r } of joints) {
+  const joints = points.map((p, i) => p && { ...p, r: Math.max(2.2, width * radii[i]) })
+  // У обрезанной кисти соединяем только соседние видимые суставы.
+  const palm = [5, 9, 13, 17]
+  const wrist = points[0]
+  if (wrist && points[5] && points[17]) {
+    const base = (p: Point, u: number, r: number) => ({
+      x: wrist.x * (1 - u) + p.x * u,
+      y: wrist.y * (1 - u) + p.y * u,
+      r: r * width,
+    })
+    joints.push(base(points[17], 0.48, 0.36), base(points[5], 0.42, 0.37))
+    palm.unshift(0, 22, 1)
+    palm.push(21, 0)
+  }
+  for (const joint of joints) {
+    if (!joint) continue
+    const { x, y, r } = joint
     path.moveTo(x + r, y)
     path.arc(x, y, r, 0, tau)
     path.closePath()
   }
-  // Две мягкие опоры по краям ладони сохраняют объём при сгибе.
-  const base = (i: number, u: number, r: number) => ({
-    x: points[0].x * (1 - u) + points[i].x * u,
-    y: points[0].y * (1 - u) + points[i].y * u,
-    r: r * width,
-  })
-  joints.push(base(17, 0.48, 0.36), base(5, 0.42, 0.37))
-  for (const { x, y, r } of joints.slice(21)) {
-    path.moveTo(x + r, y)
-    path.arc(x, y, r, 0, tau)
-    path.closePath()
-  }
-  const palm = [0, 22, 1, 5, 9, 13, 17, 21, 0]
-  polygon(
-    path,
-    palm.map((i) => joints[i]),
-  )
+  const contour = palm.map((i) => joints[i])
+  if (wrist && contour.every((j): j is Joint => !!j)) polygon(path, contour)
   for (const chain of [...bones, palm]) {
-    for (let j = 1; j < chain.length; j++) bridge(path, joints[chain[j - 1]], joints[chain[j]])
+    for (let j = 1; j < chain.length; j++) {
+      const a = joints[chain[j - 1]],
+        b = joints[chain[j]]
+      if (a && b) bridge(path, a, b)
+    }
   }
   return path
 }
@@ -78,11 +83,15 @@ export function handPainter(ctx: CanvasRenderingContext2D) {
   // Размер и положение видимого холста задаёт вызывающий код.
   const layer = document.createElement('canvas')
   const pen = layer.getContext('2d')!
-  return function paint(points: Point[], colors: Paint, activeTips: number[]) {
-    if (points.length !== 21) return
-    const width = Math.max(16, Math.min(length(points[5], points[17]), length(points[0], points[9]) * 1.25))
-    const xs = points.map((p) => p.x),
-      ys = points.map((p) => p.y),
+  return function paint(points: Visible, colors: Paint, activeTips: number[]) {
+    if (points.length !== 21 || !points[5] || !points[17] || !points[9]) return
+    const width = Math.max(
+      16,
+      Math.min(length(points[5], points[17]), points[0] ? length(points[0], points[9]) * 1.25 : Infinity),
+    )
+    const visible = points.filter((p): p is Point => !!p)
+    const xs = visible.map((p) => p.x),
+      ys = visible.map((p) => p.y),
       pad = width * 0.36 + 6
     const x = Math.floor(Math.min(...xs) - pad),
       y = Math.floor(Math.min(...ys) - pad)
@@ -121,17 +130,28 @@ export function handPainter(ctx: CanvasRenderingContext2D) {
       ctx.globalAlpha = active ? 0.75 : 0.32
       ctx.lineWidth = active ? Math.max(3, width * 0.09) : 1.25
       ctx.beginPath()
-      ctx.moveTo(a.x, a.y)
-      ctx.quadraticCurveTo(b.x, b.y, (b.x + d.x) / 2, (b.y + d.y) / 2)
-      ctx.quadraticCurveTo(d.x, d.y, e.x, e.y)
+      if (a && b && d && e) {
+        ctx.moveTo(a.x, a.y)
+        ctx.quadraticCurveTo(b.x, b.y, (b.x + d.x) / 2, (b.y + d.y) / 2)
+        ctx.quadraticCurveTo(d.x, d.y, e.x, e.y)
+      } else {
+        let previous: Point | null = null
+        for (const p of [a, b, d, e]) {
+          if (p && previous) ctx.lineTo(p.x, p.y)
+          else if (p) ctx.moveTo(p.x, p.y)
+          previous = p
+        }
+      }
       ctx.stroke()
       ctx.globalAlpha = 1
       for (const p of [b, d]) {
+        if (!p) continue
         ctx.beginPath()
         ctx.arc(p.x, p.y, 1.8, 0, tau)
         ctx.fillStyle = colors.blue
         ctx.fill()
       }
+      if (!e) continue
       ctx.beginPath()
       ctx.arc(e.x, e.y, active ? 6 : i === 0 ? 4.5 : 3, 0, tau)
       ctx.fillStyle = active ? colors.ink : colors.blue

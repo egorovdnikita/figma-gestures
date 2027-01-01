@@ -1,3 +1,4 @@
+import type { Visible } from './partial'
 import { handPainter } from './hand'
 import type { Point } from './tracking'
 import type { Hand } from '../shared/types'
@@ -132,7 +133,7 @@ export function handView(canvas: HTMLCanvasElement) {
     primaryId = secondaryId = undefined
   }
   const draw = (
-    groups: Point[][],
+    groups: Visible[],
     hands: Hand[],
     stage: number,
     time: number,
@@ -161,10 +162,9 @@ export function handView(canvas: HTMLCanvasElement) {
       if (group.length !== 21) return
       const hand = hands[i],
         pose = hand?.pose ?? 'other'
-      const p = group.map(map),
-        palm = center(p)
+      const p = group.map((point) => point && map(point))
       const colors = hand && hand.id === secondaryId ? secondHand : mainHand
-      if (pose === 'two') span(c, p[8], p[12])
+      if (pose === 'two' && p[8] && p[12]) span(c, p[8], p[12])
       const grip = hand && held.get(hand.id)
       c.save()
       c.strokeStyle = colors.blue
@@ -181,6 +181,12 @@ export function handView(canvas: HTMLCanvasElement) {
         c.setLineDash([])
       }
       paint!(p, colors, highlights(stage, pose))
+      if (!p.every((pt): pt is Point => pt !== null)) {
+        if (grip) ring(c, map(hand), 16)
+        c.restore()
+        return
+      }
+      const palm = center(p)
       ring(c, palm, 6)
       c.fillStyle = colors.page
       c.fill()
