@@ -1169,7 +1169,7 @@ body.compact #choices:not(.keyboard).armed > div.chosen:after {
   border-right: 1px solid var(--border);
 }
 #modalFoot div:last-of-type {
-  width: 110px;
+  width: 86px;
 }
 #modalFoot span {
   font-size: 11px;
@@ -1428,4 +1428,31 @@ body.compact #commandBoard #confirmation:has(#lesson:not([hidden])) {
   50% {
     scale: 0.65;
   }
+}
+
+#toolBar .quick,
+#modalHead .quick {
+  width: auto;
+  max-width: 90px;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
+  font-size: 11px;
+  padding: 0 8px;
+  background: var(--hover);
+}
+#toolBar .quick:hover,
+#modalHead .quick:hover {
+  background: var(--accent);
+  color: white;
+}
+#gridDemo.ready {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 3px;
+}
+#gridDemo.ready i {
+  opacity: 1;
 }

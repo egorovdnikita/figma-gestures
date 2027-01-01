@@ -811,3 +811,33 @@ test('Авто · из Cover в Card за 0,7 с двумя указательн
   assert.equal(h.card.x, 0)
   assert.equal(cover.x, 12)
 })
+
+test('Свежие кадры без метки края · прежний жест после пропуска продолжает радиус и копию ровно один раз', async () => {
+  for (const n of [1, 8, 18])
+    for (const mode of ['radius', 'copy']) {
+      const { h, hold } = await setup()
+      Object.assign(h.card, {
+        clone() {
+          const c = { ...h.card, id: 'copy' }
+          h.page.children = [h.card, c]
+          return c
+        },
+      })
+      const grip = mode === 'copy' ? thumb : twoAt(0.8, 0.5)
+      hold(18, grip)
+      if (mode === 'radius') hold(9, twoAt(0.8, 0.41))
+      const before = h.state.preview?.value
+      assert.ok(h.state.preview?.changed)
+      hold(n)
+      hold(3, open)
+      assert.equal(h.commits, 0)
+      assert.equal(h.state.preview?.value, before)
+      hold(8, grip)
+      assert.equal(h.state.preview?.value, before)
+      hold(8, open)
+      await new Promise(setImmediate)
+      assert.equal(h.commits, 1, mode + ' ' + n)
+      if (mode === 'radius') assert.equal(h.card.topLeftRadius, 2)
+      else assert.equal(h.page.children.length, 2)
+    }
+})

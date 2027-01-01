@@ -10,6 +10,11 @@
     <section id="toolBar" hidden>
       <div id="toolIcon"></div>
       <div id="toolInfo"><strong id="toolTitle"></strong><span id="toolHint"></span></div>
+      <button class="quick" id="upLayer" hidden title="Выбрать родителя · два указательных пальца">
+        ↑ Родитель
+      </button>
+      <button class="quick" id="clearLayer" hidden title="Снять выделение">Снять</button>
+      <button class="quick" id="abortTool" hidden title="Отменить действие · кулак или Esc">Отмена</button>
       <button
         class="icon"
         id="voice"
@@ -38,9 +43,7 @@
         title="Отключить камеру"
         aria-label="Отключить камеру"
       ></button>
-      <button class="icon" id="modalClose" title="Закрыть меню" aria-label="Закрыть меню">
-        <svg viewBox="0 0 16 16"><path d="M3 3l10 10M3 13L13 3" /></svg>
-      </button>
+      <button class="quick" id="modalClose" title="Выйти без применения · кулак или Esc">Выйти</button>
     </section>
     <header class="row">
       <div id="status" class="row" role="status">

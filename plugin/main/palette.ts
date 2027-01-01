@@ -92,6 +92,8 @@ export class PaletteGesture {
   }
   waitForHand(time: number) {
     this.lastInput = time
+    this.point = undefined
+    this.view.armed = undefined
     this.spread = this.adjust = undefined
     this.hold.reset()
     this.release.reset()
@@ -149,6 +151,11 @@ export class PaletteGesture {
     v.progress = 0
     v.suspended = true
     v.hint = 'Размер сохранён. Повтори щипок'
+  }
+  interrupt(time: number) {
+    if (this.drag) this.suspend()
+    else if (this.view.phase === 'confirm') this.waitForHand(time)
+    else this.lost()
   }
   lost() {
     this.spread = this.adjust = undefined
@@ -364,17 +371,49 @@ export class PaletteGesture {
     }
     v.progress = this.release.progress
   }
+  // Неполная кисть не выпускает захват, не подтверждает команду и не
+  // выбирает слой. Ей доступна только ранее указанная цель той же руки.
+  contact(frame: Frame) {
+    const h = frame.hands[0],
+      v = this.view
+    if (v.phase === 'drag') {
+      if (v.suspended || this.author !== h.id || !this.drag || frame.time - this.drag.last > 160) return false
+    } else if (
+      !['menu', 'type', 'place'].includes(v.phase) ||
+      (v.tool === 'text' && v.phase === 'place') ||
+      !this.point ||
+      this.point.id !== h.id ||
+      frame.time - this.point.at > 160
+    )
+      return false
+    this.update(frame)
+    return true
+  }
   update({ hands, time }: Frame): Choice | 'cancel' | undefined {
     const v = this.view
     v.armed = undefined
-    if (this.lastInput && time - this.lastInput > 200) this.lost()
+    if (this.lastInput && time - this.lastInput > 200) this.interrupt(time)
     this.lastInput = time
     if (this.drag && time - this.drag.last > 2500) this.lost()
     const text = v.phase === 'place' && v.tool === 'text'
     if (v.lesson) return this.practice(hands, time)
-    if (v.phase === 'confirm' && this.adjustValue(hands)) return
+    if (v.phase === 'confirm' && !v.suspended && this.adjustValue(hands)) {
+      this.point = undefined
+      return
+    }
     if (hands.length !== 1) {
-      if (text) this.lost()
+      if (v.phase === 'confirm') this.waitForHand(time)
+      else if (
+        !hands.length &&
+        (v.phase === 'type' || v.phase === 'menu') &&
+        this.point &&
+        time - this.point.at <= 120
+      ) {
+        // Цель остаётся подсвеченной, но пропуск не считается жестом.
+        this.hold.reset()
+        this.release.reset()
+        v.progress = 0
+      } else if (text) this.lost()
       else if (this.drag) {
         this.hold.reset()
         this.suspend()
@@ -386,16 +425,42 @@ export class PaletteGesture {
     }
     const h = hands[0]
     if (h.pose === 'fist') {
-      if (text) v.hint = 'Удержи кулак для отмены'
+      v.hint = 'Удержи кулак для отмены'
       if (this.drag) this.suspend()
       else if (v.phase === 'confirm') {
-        this.author = -1
+        v.suspended = true
+        v.hint = 'Укажи пальцем, чтобы продолжить'
       }
       this.release.reset()
       this.point = undefined
       v.cursor = v.index = undefined
       if (this.hold.check('exit' + h.id, time, 320)) return 'cancel'
       v.progress = this.hold.progress
+      return
+    }
+    if (v.phase === 'confirm' && v.suspended) {
+      this.hold.reset()
+      if (h.pose !== 'point') return
+      this.author = h.id
+      v.suspended = undefined
+      v.hint = openHand
+    }
+    if (v.grid) {
+      this.hold.reset()
+      if (h.pose === 'point' && Math.abs(h.x - 0.5) <= 0.26 && Math.abs(h.y - 0.5) <= 0.3) {
+        this.point = { id: h.id, at: time, index: 0, cursor: h }
+        v.armed = true
+      } else if (
+        this.point?.id === h.id &&
+        time - this.point.at <= 350 &&
+        (h.pose === 'pinch' || h.pose === 'other')
+      ) {
+        if (h.pose === 'pinch') {
+          this.point = undefined
+          return { ...this.options, tool: v.tool!, content: '', grid: v.grid }
+        }
+        v.armed = true
+      } else this.point = undefined
       return
     }
     if (text && h.pose !== 'point') return this.placeText(h, time)
@@ -417,7 +482,9 @@ export class PaletteGesture {
       }
       if (v.phase === 'confirm' && !this.author) this.author = h.id
       if (h.id !== this.author) {
-        this.lost()
+        this.waitForHand(time)
+        v.suspended = true
+        v.hint = 'Укажи пальцем, чтобы продолжить'
         return
       }
       if (h.pose === 'pinch') {
@@ -432,16 +499,10 @@ export class PaletteGesture {
       if (h.pose !== 'open') {
         this.release.reset()
         v.progress = 0
-        if (this.drag && time - this.drag.last > 180) this.suspend()
+        if (this.drag && time - this.drag.last > 240) this.suspend()
         return
       }
-      if (
-        this.release.check(
-          'open' + h.id,
-          time,
-          v.tool === 'undo' ? 650 : v.tool === 'voice' || v.grid ? 500 : 160,
-        )
-      )
+      if (this.release.check('open' + h.id, time, v.tool === 'undo' ? 650 : v.tool === 'voice' ? 500 : 160))
         return {
           ...this.options,
           tool: v.tool!,
@@ -504,7 +565,7 @@ export class PaletteGesture {
       v.armed = true
       return
     }
-    if (h.pose !== 'other' || !this.point || time - this.point.at > 200) this.lost()
+    if (h.pose !== 'other' || !this.point || time - this.point.at > 350) this.lost()
     else if (this.point.id === h.id) v.armed = true
   }
 }

@@ -272,7 +272,7 @@ export class Canvas {
     return this.entries!
   }
   parent() {
-    const parent = parentOf(this.pointed?.candidate ?? figma.currentPage.selection[0])
+    const parent = parentOf(figma.currentPage.selection[0] ?? this.pointed?.candidate)
     if (parent) figma.currentPage.selection = [parent]
     this.reset()
   }

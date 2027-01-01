@@ -66,7 +66,7 @@ final class LocalSpeech {
     req.shouldReportPartialResults = true
     req.taskHint = .confirmation
     req.contextualStrings = [
-      "автолейаут", "отступы", "радиус", "фрейм", "интервал", "прямоугольник", "сетка",
+      "автолейаут", "отступы", "радиус", "закругление", "скругление", "на передний план", "фрейм", "интервал", "прямоугольник", "сетка",
     ]
     let audio = AVAudioEngine()
     let input = audio.inputNode

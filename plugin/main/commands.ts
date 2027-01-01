@@ -2,7 +2,7 @@ import { colors, shapes, titles, type Item, type Shape } from '../../shared/comm
 import type { Box } from '../../shared/types'
 import { eligible } from './document'
 import { parentOf, scene } from './canvas'
-import { destination, put } from './nesting'
+import { destination, put, relative } from './nesting'
 import { basis } from './geometry'
 
 function target() {
@@ -25,10 +25,38 @@ function create(tool: Shape, box: Box, content: string) {
   const page = figma.currentPage
   const selection = page.selection
   const base = shapeNames[tool]
-  const dest = destination(scene(page, figma.viewport.bounds), {
-    x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
-  })
+  const dest = destination(
+    scene(page, figma.viewport.bounds),
+    {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+    },
+    undefined,
+    tool === 'frame' ? box : undefined,
+  )
+  const parent = dest?.parent ?? page
+  const enclosed =
+    tool === 'frame' &&
+    (parent.type === 'PAGE' || parent.layoutMode === 'NONE') &&
+    !parent.children.some((n) => 'isMask' in n && n.isMask)
+      ? parent.children.flatMap((n, index) => {
+          if (
+            !eligible(n) ||
+            !n.absoluteTransform ||
+            'x' in (n.boundVariables ?? {}) ||
+            'y' in (n.boundVariables ?? {})
+          )
+            return []
+          const world = n.absoluteTransform
+          for (const x of [0, n.width])
+            for (const y of [0, n.height]) {
+              const u = world[0][0] * x + world[0][1] * y + world[0][2] - box.x
+              const v = world[1][0] * x + world[1][1] * y + world[1][2] - box.y
+              if (u < 0 || v < 0 || u > box.width || v > box.height) return []
+            }
+          return [{ n, index, world, local: n.relativeTransform }]
+        })
+      : []
   const names = new Set((dest?.parent ?? page).children.map((n) => n.name))
   let i = 1
   while (names.has(base + ' ' + i)) i++
@@ -61,11 +89,30 @@ function create(tool: Shape, box: Box, content: string) {
     node.x = box.x
     node.y = box.y
     if (dest) put(node, dest, basis(box))
+    if (node.type === 'FRAME' && enclosed.length) {
+      node.fills = []
+      const matrix = basis(box)
+      for (const { n, world } of enclosed) {
+        node.appendChild(n)
+        n.relativeTransform = relative(matrix, world)
+      }
+    }
     page.selection = [node]
     figma.commitUndo()
-    return 'Создан ' + node.name + (dest ? ' · ' + dest.parent.name : '')
+    return (
+      'Создан ' +
+      node.name +
+      (enclosed.length ? ' · внутри ' + enclosed.length : '') +
+      (dest ? ' · ' + dest.parent.name : '')
+    )
   } catch (error) {
-    node.remove()
+    // Не удаляем контейнер, пока в нём могут оставаться исходные слои.
+    for (const { n, index, local } of enclosed)
+      if (n.parent?.id === node.id) {
+        parent.insertChild(index, n)
+        n.relativeTransform = local
+      }
+    if (node.type !== 'FRAME' || !node.children.length) node.remove()
     page.selection = selection
     throw error
   }

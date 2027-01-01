@@ -9,6 +9,8 @@ let live: number[][] = []
 let aspect = 16 / 9,
   stamp = 0
 export function handGeometry(hands: { hand: Hand; points: Visible }[], ratio: number, time: number) {
+  // Только силуэт. Не обновляем время измерения и не возвращаем его в Tracker.
+  if (!hands.length && ratio === aspect && time > stamp && time - stamp < 110) return
   stamp = time
   aspect = ratio
   live = hands.slice(0, 2).map(({ hand, points }) => [
@@ -191,25 +193,39 @@ export function desktopUI(s: State, count: number, hint: string) {
     subtitle = p.suspended
       ? 'Повтори щипок для продолжения'
       : p.phase === 'drag'
-        ? 'Тяни за угол до нужного размера'
+        ? 'Тяни · раскрой ладонь для создания'
         : p.armed
           ? 'Сделай щипок в начальной точке'
           : 'Укажи первый угол на холсте'
   }
   if (s.handle !== undefined) {
     heading =
-      ['Перемещение', 'Размер', 'Поворот', 'Интервал', 'Отступы', 'Радиус'][s.handle] +
-      (s.preview ? ' · ' + s.preview.value : '')
+      [
+        'Перемещение',
+        'Размер',
+        'Поворот',
+        'Интервал',
+        'Отступы',
+        'Радиус',
+        'Левый край',
+        'Правый край',
+        'Верхний край',
+        'Нижний край',
+      ][s.handle] + (s.preview ? ' · ' + s.preview.value : '')
     subtitle = !s.preview
       ? 'Сделай щипок и тяни'
       : !s.tracking
         ? 'Верни щипок'
         : s.handle === 2
           ? 'Поверни кисть · ладонь сохранит'
-          : s.handle >= 3
-            ? 'Вверх или вниз · ладонь сохранит'
-            : 'Тяни · ладонь сохранит'
+          : s.handle === 6 || s.handle === 7
+            ? 'Влево или вправо · ладонь сохранит'
+            : s.handle >= 3
+              ? 'Вверх или вниз · ладонь сохранит'
+              : 'Тяни · ладонь сохранит'
   }
+  if (s.active && !p && !s.preview && s.handle === undefined && !count && s.hasSelection && mode === 'browse')
+    subtitle = s.radiusOnly ? 'Два пальца · радиус' : 'Два пальца · интервал, отступы, радиус'
   if (s.hint === 'Укажи на ручку заново') subtitle = s.hint
   if (s.adding) {
     heading = 'Выбрать ещё'
@@ -217,10 +233,13 @@ export function desktopUI(s: State, count: number, hint: string) {
   }
   if (s.drop) heading = 'Внутри ' + s.drop.name + (s.drop.line ? ' · Auto Layout' : '')
   if (s.target.reason && !p) subtitle = s.target.reason
-  if (s.notice && !p && s.handle === undefined) subtitle = s.notice
+  if (s.notice && !p && s.handle === undefined) {
+    subtitle = s.notice
+    if (s.notice.startsWith('Нет команды')) heading = 'Попробуй «Радиус 16»'
+  }
   if (s.edgeRemaining) {
-    heading = 'Верни руку в кадр'
-    subtitle = hint
+    heading = 'Пауза · ' + (s.preview?.value || guide[mode][0])
+    subtitle = s.handle !== undefined ? 'Повтори щипок для продолжения' : hint
   }
   if (!s.active) {
     heading = s.handsFree ? 'Жесты на паузе' : 'Камера включена · Пауза'

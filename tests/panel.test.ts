@@ -145,7 +145,7 @@ test('Компактный запуск и возврат при выключе�
   h.send({ type: 'compact', compact: false })
   assert.deepEqual(h.sizes, [
     [328, 224],
-    [352, 56],
+    [472, 56],
     [328, 224],
   ])
   assert.equal(h.commits, 0)

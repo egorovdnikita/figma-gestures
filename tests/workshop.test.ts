@@ -259,7 +259,9 @@ test('Сетка · исходный слой и пять копий с наст
   feed(4, hand('open', 0.275), hand('open', 0.725, 0.5, 2))
   assert.equal(h.state.palette?.grid?.gap, 24)
   assert.equal(h.commits, 0)
-  await approve()
+  feed(1, hand('point'))
+  feed(1, hand('pinch'))
+  await tick()
   const grid = page.selection[0]
   assert.equal(grid.layoutMode, 'HORIZONTAL')
   assert.equal(grid.layoutWrap, 'WRAP')
@@ -464,6 +466,10 @@ test('Сетка · краткая потеря руки сохраняет сх
   assert.equal(h.state.palette?.grid?.count, 6)
   assert.equal(h.commits, 0)
   await approve()
+  assert.equal(h.commits, 0)
+  feed(1, hand('point'))
+  feed(1, hand('pinch'))
+  await tick()
   assert.equal(h.commits, 1)
 })
 
@@ -526,4 +532,187 @@ test('Ручка · первый кадр наведения допускает 
   feed(1, hand('pinch', 0.35, 0.4))
   assert.equal(h.state.mode, 'size')
   assert.equal(h.state.preview?.box?.width, card.width)
+})
+
+test('Голос · один пропуск и лишняя кисть не закрывают экран запроса', async () => {
+  const { h, menu, choose, feed } = await start()
+  menu()
+  choose(11)
+  choose(6)
+  feed(1)
+  feed(1, hand('open'), hand('open', 0.8, 0.3, 2))
+  assert.equal(h.state.palette?.tool, 'listen')
+  assert.ok(!h.state.listening)
+  feed(6, hand('open'))
+  await tick()
+  assert.ok(h.state.listening)
+})
+test('Речь · синоним радиуса и проверка Auto Layout до подтверждения', async () => {
+  const { h, card, say, approve } = await start()
+  say('Закругление шестнадцать')
+  await approve()
+  assert.equal(card.topLeftRadius, 16)
+  card.layoutMode = 'NONE'
+  say('Отступы 12')
+  assert.equal(Boolean(h.state.palette), false)
+  assert.match(h.state.notice || '', /Auto Layout/)
+})
+test('Сетка · отпускание и изучение не создают копии, только новый осознанный щипок', async () => {
+  const { h, menu, choose, feed } = await start()
+  menu()
+  choose(11)
+  choose(5)
+  feed(30, hand('open'))
+  await tick()
+  assert.equal(h.commits, 0)
+  feed(30, hand('point'))
+  feed(4, hand('pinch'))
+  await tick()
+  assert.equal(h.commits, 1)
+})
+test('Клавиатура · крайние буквы, пропуск при сгибании и один ввод за щипок', async () => {
+  const { h, feed, menu, choose } = await start()
+  menu()
+  choose(5)
+  for (let i = 0; i < 3; i++)
+    for (const x of [0, 1]) {
+      feed(2, hand('point', x, 0))
+      feed(1)
+      feed(6, hand('pinch'))
+    }
+  assert.equal(h.state.palette?.content?.length, 6)
+})
+test('Фрейм вокруг слоя · охват без сдвига, частичное пересечение остаётся снаружи', async (t) => {
+  const { page, card, build, figma } = await start()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'figma')
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'figma', original)
+    else Reflect.deleteProperty(globalThis, 'figma')
+  })
+  Object.assign(globalThis, { figma })
+  const other = build('RECTANGLE')
+  other.absoluteTransform = [
+    [1, 0, 120],
+    [0, 1, 0],
+  ]
+  const { perform } = await import('../plugin/main/commands')
+  await perform('frame', { x: -10, y: -20, width: 200, height: 160 }, '', () => true)
+  const frame = page.selection[0]
+  assert.equal(card.parent.id, frame.id)
+  assert.equal(other.parent.id, page.id)
+  assert.deepEqual((card as any).relativeTransform, [
+    [1, 0, 10],
+    [0, 1, 20],
+  ])
+})
+
+test('Отмена в любой фазе оставляет камеру и возвращает обзор без слоя', async () => {
+  for (const phase of ['menu', 'type', 'place', 'drag', 'grid', 'voice']) {
+    const { h, menu, choose, page, feed, say } = await start()
+    if (phase === 'voice') say('Радиус 8')
+    else {
+      menu()
+      if (phase === 'type') choose(5)
+      if (phase === 'grid') {
+        choose(11)
+        choose(5)
+      }
+      if (phase === 'place' || phase === 'drag') choose(1)
+      if (phase === 'drag') {
+        feed(1, hand('point'))
+        feed(4, hand('pinch'))
+        feed(8)
+      }
+    }
+    h.send({ type: 'cancel' })
+    feed(12, hand('pinch'))
+    assert.ok(h.state.active && h.state.ready)
+    assert.equal(h.state.mode, 'browse')
+    assert.ok(!h.state.palette && !h.state.preview)
+    assert.equal(page.children.length, 1)
+    assert.equal(h.commits, 0)
+  }
+})
+test('После голоса старый щипок, отложенный результат и ладонь от входа не применяют команду', async () => {
+  const { h, card, feed, page, build } = await start()
+  const n = build('RECTANGLE')
+  page.selection = [card]
+  h.send({ type: 'listen' })
+  feed(8, hand('point', 0.1, 0.1))
+  h.send({ type: 'speech', phrase: 'Команда вне списка', time: 1700000000320 })
+  feed(12, hand('pinch'))
+  assert.equal(page.selection[0], card)
+  assert.notEqual(page.selection[0], n)
+  h.send({ type: 'listen' })
+  h.send({ type: 'speech', phrase: 'Радиус 18', time: 1700000000320 })
+  assert.ok(h.state.listening)
+  feed(5, hand('open'))
+  h.send({ type: 'speech', phrase: 'Радиус 16', time: 1700000001000 })
+  feed(24, hand('open'))
+  assert.equal(h.commits, 0)
+  feed(1, hand('point'))
+  feed(15, hand('open'))
+  await tick()
+  assert.equal(card.topLeftRadius, 16)
+  assert.equal(h.commits, 1)
+})
+test('Наверх · только выбранный одноимённый фрейм, без поиска среди повторов', async () => {
+  const { page, card, build, say, approve, h } = await start()
+  build('FRAME').name = 'Frame 1'
+  say('Перенеси фрейм один наверх')
+  assert.equal(Boolean(h.state.palette), false)
+  card.name = 'Frame 1'
+  say('Перенеси фрейм один наверх')
+  assert.match(h.state.palette?.detail || '', /передний план/)
+  await approve()
+  assert.equal(page.children.at(-1), card)
+  assert.equal(h.commits, 1)
+})
+test('Ручки сторон · меняется одна ось, противоположная грань остаётся неподвижной', async () => {
+  for (const [x, y, kind, w, height, left, top] of [
+    [0, 0.1, 6, 140, 100, 20, 0],
+    [0.16, 0.1, 7, 180, 100, 0, 0],
+    [0.08, 0, 8, 160, 90, 0, 10],
+    [0.08, 0.2, 9, 160, 110, 0, 0],
+  ]) {
+    const { h, card, feed, approve } = await start()
+    Object.assign(card, {
+      layoutMode: 'NONE',
+      resize(w: number, h: number) {
+        card.width = w
+        card.height = h
+      },
+    })
+    feed(4, hand('point', x, y))
+    assert.equal(h.state.handle, kind)
+    feed(3, hand('pinch'))
+    feed(6, hand('pinch', 0.52, 0.52))
+    await approve()
+    assert.deepEqual([card.width, card.height, card.x, card.y], [w, height, left, top])
+    assert.equal(h.commits, 1)
+  }
+})
+test('Клавиатура · контакт видимых кончиков после указания не дублирует ввод', async () => {
+  const { h, feed, partial, menu, choose } = await start()
+  menu()
+  choose(5)
+  partial(hand('pinch'))
+  assert.equal(h.state.palette?.content, '')
+  feed(1, hand('point', 1, 0))
+  for (let i = 0; i < 5; i++) partial(hand('pinch'))
+  feed(4, hand('pinch'))
+  assert.equal(h.state.palette?.content, 'г')
+})
+test('Быстрые действия · родитель и снятие выделения не правят документ', async () => {
+  const { card, page, build, h } = await start()
+  const child = build('RECTANGLE')
+  ;(card as any).appendChild(child)
+  page.selection = [child]
+  h.send({ type: 'parent' })
+  await tick()
+  assert.equal(page.selection[0], card)
+  h.send({ type: 'deselect' })
+  await tick()
+  assert.equal(page.selection.length, 0)
+  assert.equal(h.commits, 0)
 })

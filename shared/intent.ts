@@ -1,5 +1,6 @@
 export type Grid = { count: number; columns: number; gap: number }
 export type Intent =
+  | { kind: 'front'; number: number }
   | { kind: 'grid'; grid: Grid }
   | { kind: 'gap' | 'padding' | 'radius' | 'font' | 'copies'; value: number }
   | { kind: 'rect'; width: number; height: number }
@@ -61,7 +62,11 @@ function normalize(text: string) {
     .replace(/ (пиксел(я|ей|ь)|px)$/, '')
 }
 export function parseVoice(raw: string): Intent | undefined {
-  const t = normalize(raw)
+  const t = normalize(raw).replace(/^(?:за|с)круглени[ея] /, 'радиус ')
+  const front = t.match(
+    /^(?:перенеси|подними) (?:фрейм|frame) (\d{1,5}) (?:наверх|на верх|на передний план)$/,
+  )
+  if (front) return { kind: 'front', number: +front[1] }
   if (
     /^(вертикальный|горизонтальный) авто ?(лейаут|лей аут|лэйаут|лаут|layout)$/.test(t) ||
     /^(vertical|horizontal) auto layout$/.test(t) ||
@@ -89,6 +94,8 @@ export function parseVoice(raw: string): Intent | undefined {
 }
 export function description(i: Intent) {
   switch (i.kind) {
+    case 'front':
+      return 'Frame ' + i.number + ' · На передний план'
     case 'grid':
       return i.grid.count + ' слоёв · ' + i.grid.columns + ' в ряд · ' + i.grid.gap + ' px'
     case 'rect':

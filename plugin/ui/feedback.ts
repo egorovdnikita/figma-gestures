@@ -33,11 +33,15 @@ export function menuCue(p: Palette, hands: number): Prompt {
       ] as Prompt[]
     )[p.lesson.step]
   }
-  if (p.phase === 'confirm' && p.grid) return ['open', 'Две ладони меняют шаг', 'Одна ладонь сохранит сетку']
+  if (p.phase === 'confirm' && p.suspended) return ['point', 'Покажи один палец', 'Затем раскрой ладонь']
+  if (p.phase === 'confirm' && p.grid)
+    return p.armed
+      ? ['pinch', 'Щипок создаст Grid', 'Шаг меняется двумя ладонями']
+      : ['point', 'Укажи на схему и сделай щипок', 'Две ладони меняют шаг']
   if (p.phase === 'confirm' && p.number !== undefined)
     return ['point', 'От центра вверх или вниз', 'Раскрой ладонь для записи']
   if (p.phase === 'confirm' && p.tool === 'listen')
-    return ['open', 'Включить микрофон?', 'Одна команда · только на Mac']
+    return ['open', 'Ладонь включит микрофон', 'Говори после «Слушаю»']
   if (!hands) return ['point', 'Верни руку в кадр', 'Вытяни указательный палец, чтобы продолжить']
   if (hands > 1) return ['point', 'Оставь одну руку', 'Убери ладонь и вытяни указательный палец']
   if (p.phase === 'confirm')
@@ -62,6 +66,10 @@ export function menuCue(p: Palette, hands: number): Prompt {
       return ['pinch', action, 'Сделай щипок, затем вытяни палец']
     }
     return ['point', 'Укажи на клавишу', 'Вводи буквы щипком']
+  }
+  if (p.menu === 'repeat' && p.armed && p.index !== undefined && p.index < 6) {
+    const n = Number(menus.repeat[p.index].slice(4))
+    return ['pinch', 'Предпросмотр Grid · ' + n + ' слоёв', 'Оригинал + ' + (n - 1) + ' коп. · Auto Layout']
   }
   if (p.armed && p.index !== undefined)
     return ['pinch', p.labels?.[p.index] || titles[menus[p.menu][p.index]], 'Сделай щипок, чтобы выбрать']

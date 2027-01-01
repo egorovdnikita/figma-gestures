@@ -1,5 +1,13 @@
 import { receiver, encode, validRange } from '../../shared/protocol'
-import { edgeGraceMs, type State, type Command, type Frame, type Mode, type Hand } from '../../shared/types'
+import {
+  edgeGraceMs,
+  occlusionGraceMs,
+  type State,
+  type Command,
+  type Frame,
+  type Mode,
+  type Hand,
+} from '../../shared/types'
 import { defaultSteps, Hold, toolFor } from '../../shared/handsFree'
 import { Gesture, prompts } from '../../shared/gesture'
 import {
@@ -19,7 +27,7 @@ import { perform } from './commands'
 import { toPage } from './canvas'
 import { destination, reparent, dropTarget } from './nesting'
 import { controls, nearest, HandleDrag, type Handle, labels } from './handles'
-import { workshop } from './workshop'
+import { workshop, checkVoice } from './workshop'
 import { parseVoice } from '../../shared/intent'
 
 import { layout, launchSize } from './surfaces'
@@ -87,6 +95,8 @@ let palette: PaletteGesture | undefined
 let ownSelection: string | undefined
 const emptyAfterFocus = new Hold()
 let autoHint = ''
+let voiceStart = 0,
+  voicePalm = false
 let lastCommand = ''
 let pointedAt = 0
 const pointerSamples: Hand[] = []
@@ -173,8 +183,15 @@ function dragHandle(m: Frame) {
     lose()
     return
   }
+  if (kind === 'wait') {
+    if (!edgeUntil && h.pose !== 'open' && m.time - last >= 200) {
+      direct.lost()
+      edgeUntil = m.time + occlusionGraceMs
+    }
+    if (edgeUntil) state.tracking = false
+    return
+  }
   last = m.time
-  if (kind === 'wait') return
   edgeUntil = 0
   gesture.change = direct.change
   const next = (state.preview = preview(snap, gesture.change))
@@ -276,6 +293,7 @@ function render() {
   state.handles = undefined
   state.handle = undefined
   state.drop = undefined
+  state.hasSelection = figma.currentPage.selection.length > 0
   state.adding = adding || undefined
   if (state.active && state.handsFree) {
     if (!palette && state.mode === 'select' && !adding && !state.listening) {
@@ -291,7 +309,7 @@ function render() {
         ? toPage(palette!.bounds, v.cursor)
         : undefined
     const dest = pos
-      ? destination(canvas.layers, pos)
+      ? destination(canvas.layers, pos, undefined, v?.tool === 'frame' ? b : undefined)
       : moving && state.preview?.changed
         ? dropTarget(figma.currentPage.selection[0])
         : undefined
@@ -343,7 +361,7 @@ function lose(resetGesture = true) {
   forgetPoint()
   direct?.lost()
   menuHold.reset()
-  palette?.lost()
+  palette?.interrupt(Date.now())
   pointerSamples.length = 0
   actionHold.reset()
   autoHint = ''
@@ -435,7 +453,9 @@ function route(m: Frame): Frame | undefined {
       } else {
         clear()
         canvas.parent()
+        ownSelection = figma.currentPage.selection.map((n) => n.id).join(',')
         refresh()
+        notice('Выбран ' + (figma.currentPage.selection[0]?.name || 'слой'))
         lastCommand = command
       }
     }
@@ -620,6 +640,8 @@ async function runChoice(menu: PaletteGesture, choice: Choice) {
     if (choice.tool === 'listen') {
       closeMenu()
       state.mode = 'select'
+      voicePalm = false
+      voiceStart = Date.now()
       state.listening = true
       return
     }
@@ -688,21 +710,15 @@ function commands(m: Frame & { partial?: true; edgeIds?: number[] }) {
     closeMenu('Холст изменился. Открой меню снова')
     return true
   }
-  if (
-    (!m.hands.length || m.partial) &&
-    palette.view.phase === 'confirm' &&
-    (palette.view.tool === 'voice' || palette.view.grid || palette.view.number !== undefined)
-  ) {
-    state.tracking = false
-    palette.waitForHand(m.time)
+  if (m.partial && m.hands.length === 1 && m.hands[0].pose === 'pinch' && palette.contact(m)) {
+    last = m.time
+    state.tracking = true
     return true
   }
   if (m.partial || !m.hands.length) {
-    if (palette.view.lesson || palette.view.phase === 'drag' || palette.view.phase === 'place') {
-      palette.update({ time: m.time, hands: [] })
-      state.tracking = false
-      if (!palette.view.lesson) last = m.time
-    } else lose()
+    state.tracking = false
+    palette.update({ time: m.time, hands: [] })
+    if (palette.view.phase === 'drag' || palette.view.phase === 'place') last = m.time
     return true
   }
   last = m.time
@@ -722,6 +738,17 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
     lose()
   }
   if (state.listening) {
+    if (m.hands.length) voicePalm = m.hands.some((h) => h.pose === 'open')
+    if (
+      actionHold.check(
+        m.hands.length === 1 && !m.partial && m.hands[0].pose === 'fist' ? 'mute' + m.hands[0].id : '',
+        m.time,
+        320,
+      )
+    ) {
+      closeMenu('Прослушивание остановлено')
+      return
+    }
     const h = m.hands[0]
     if (m.hands.length === 1 && !m.partial && h.pose === 'point') {
       canvas.select(m)
@@ -759,6 +786,8 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
     if (state.handsFree && state.mode === 'select' && pointedAt && !m.hands.length) lastCommand = 'pick'
   }
   if (!m.hands.length) {
+    if (state.handsFree && snap && gesture.phase === 'drag' && !edgeUntil)
+      edgeUntil = m.time + occlusionGraceMs
     // Один пропуск распознавания не должен разрешить старый щипок.
     if (lastCommand === 'wake' && emptyAfterFocus.check('empty', m.time, 200)) lastCommand = ''
     lose()
@@ -839,6 +868,8 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
   if (kind === 'regrip') state.tx = undefined
   if (kind === 'uncertain') return
   if (kind === 'lost') {
+    if (state.handsFree && snap && gesture.phase === 'drag' && gesture.hasHands(m.hands) && !edgeUntil)
+      edgeUntil = m.time + occlusionGraceMs
     lose(false)
     return
   }
@@ -985,16 +1016,18 @@ async function handle(m: Command) {
       break
     case 'listen':
       if (!state.active || !state.handsFree || busy || palette || snap) return
+      clear()
       state.mode = 'select'
+      voicePalm = false
+      voiceStart = Date.now()
       state.listening = true
       notice()
       break
     case 'mute':
-      state.listening = undefined
+      if (state.listening) closeMenu('Прослушивание остановлено')
       break
     case 'speech': {
-      if (!state.listening) return
-      state.listening = undefined
+      if (!state.listening || m.time < voiceStart) return
       if (
         !state.ready ||
         !state.active ||
@@ -1005,14 +1038,22 @@ async function handle(m: Command) {
         Date.now() - m.time > 1000 ||
         m.time < started ||
         m.time > Date.now() + 50
-      )
-        return
-      const intent = parseVoice(m.phrase)
-      if (!intent) {
-        notice('Не распознано. Скажи «отступы 16»')
+      ) {
+        closeMenu('Ответ устарел. Повтори команду')
         break
       }
+      const intent = parseVoice(m.phrase)
       const point = canvas.map?.pointing ? canvas.map.pointer : undefined
+      if (!intent) {
+        closeMenu('Нет команды «' + m.phrase.slice(0, 30) + '»')
+        break
+      }
+      try {
+        checkVoice(intent)
+      } catch (e) {
+        closeMenu((e as Error).message)
+        break
+      }
       clear()
       state.mode = 'browse'
       refresh()
@@ -1026,6 +1067,7 @@ async function handle(m: Command) {
         palette.voice(intent)
         palette.view.draft = { x, y, width: intent.width, height: intent.height }
       } else palette.voice(intent)
+      if (voicePalm && !palette.view.grid) palette.view.suspended = true
       break
     }
     case 'calibration':
@@ -1139,16 +1181,22 @@ async function handle(m: Command) {
       notice()
       break
     case 'cancel':
-      if (palette) {
-        closeMenu('Меню закрыто')
+      if (state.handsFree || palette) {
+        closeMenu(palette?.view.phase === 'menu' ? 'Меню закрыто' : 'Действие отменено')
         break
       }
       clear(true)
       refresh()
       notice('Изменение отменено')
       break
+    case 'deselect':
     case 'parent':
-      if (state.mode === 'select') canvas.parent()
+      if (busy || snap || palette || state.listening || adding || !state.active) return
+      if (state.handsFree) {
+        const message = await perform(m.type === 'parent' ? 'parent' : 'clear', undefined, '', () => true)
+        ownSelection = figma.currentPage.selection.map((n) => n.id).join(',')
+        closeMenu(message)
+      } else if (m.type === 'parent' && state.mode === 'select') canvas.parent()
       break
     case 'apply':
       if (state.handsFree) return

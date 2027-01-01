@@ -1,7 +1,7 @@
 import { eligible } from './document'
 import { relative } from './nesting'
 import { titles, type Item } from '../../shared/commands'
-import { validGrid, type Grid, type Intent } from '../../shared/intent'
+import { description, validGrid, type Grid, type Intent } from '../../shared/intent'
 
 const invalid = (reason = 'Выбери доступный слой') => {
   throw Error(reason)
@@ -280,12 +280,37 @@ async function bind(resource: Resource, valid: () => boolean) {
   } else invalid('Неподходящий тип переменной')
   return true
 }
+export function checkVoice(i: Intent) {
+  if (i.kind === 'padding') parameters('padAll')
+  if (i.kind === 'gap') parameters('spacing')
+  if (i.kind === 'radius') parameters('corners')
+  if (i.kind === 'front') {
+    const n = single(),
+      p = n.parent
+    if (
+      n.type !== 'FRAME' ||
+      !['frame ' + i.number, 'фрейм ' + i.number].includes(n.name.toLowerCase().trim())
+    )
+      invalid('Сначала выбери Frame ' + i.number)
+    if (
+      !p ||
+      !(p.type === 'PAGE' || (p.type === 'FRAME' && p.layoutMode === 'NONE')) ||
+      p.children.some((c) => 'isMask' in c && c.isMask)
+    )
+      invalid('Нужен свободный слой вне маски')
+  }
+}
 export type Options = { intent?: Intent; resource?: Resource; number?: number; grid?: Grid }
 export async function workshop(tool: Item, options: Options, valid: () => boolean) {
   const i = options.intent,
     grid = options.grid
   if (!valid()) return
-  if (grid) group('HORIZONTAL', grid)
+  if (i?.kind === 'front') {
+    checkVoice(i)
+    const n = single(),
+      p = n.parent!
+    if (p.type === 'PAGE' || p.type === 'FRAME') p.appendChild(n)
+  } else if (grid) group('HORIZONTAL', grid)
   else if (options.resource) {
     if (!(await bind(options.resource, valid))) return
   } else if (numeric(tool)) setNumber(tool, options.number!)
@@ -369,5 +394,7 @@ export async function workshop(tool: Item, options: Options, valid: () => boolea
     }
   } else return invalid('Команда недоступна')
   figma.commitUndo()
-  return (tool === 'voice' ? 'Готово' : (options.resource?.label ?? titles[tool])) + ' · ⌘Z для отмены'
+  return (
+    (tool === 'voice' && i ? description(i) : (options.resource?.label ?? titles[tool])) + ' · ⌘Z для отмены'
+  )
 }

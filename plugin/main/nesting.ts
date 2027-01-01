@@ -21,6 +21,7 @@ export function destination(
   list: ReturnType<typeof scene>,
   point: { x: number; y: number },
   exclude?: SceneNode,
+  frame?: Box,
 ): Destination | undefined {
   for (const entry of list) {
     const n = entry.node
@@ -30,6 +31,10 @@ export function destination(
       entry.ambiguous ||
       !eligible(n) ||
       !inside(n, point) ||
+      (frame &&
+        ![frame.x, frame.x + frame.width].every((x) =>
+          [frame.y, frame.y + frame.height].every((y) => inside(n, { x, y })),
+        )) ||
       entry.clips.some((c) => !inside(c, point)) ||
       (exclude && contains(exclude, n)) ||
       n.children.some((c) => 'isMask' in c && c.isMask) ||

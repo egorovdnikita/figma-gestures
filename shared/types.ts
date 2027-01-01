@@ -29,7 +29,7 @@ export type Target = {
   radii?: number[]
   vertical?: boolean
 }
-export type Change = { dx: number; dy: number; factor: number; angle: number; delta: number }
+export type Change = { edge?: number; dx: number; dy: number; factor: number; angle: number; delta: number }
 export type Preview = {
   contentScale?: number
   limit?: 'min' | 'max'
@@ -49,6 +49,7 @@ export type Hand = {
   angle: number
 }
 export const edgeGraceMs = 2500
+export const occlusionGraceMs = 1200
 export type Frame = { hands: Hand[]; time: number }
 export type PinchRange = [number, number]
 export type Command =
@@ -67,6 +68,7 @@ export type Command =
         | 'pause'
         | 'cancel'
         | 'parent'
+        | 'deselect'
         | 'tick'
         | 'hidden'
         | 'blur'
@@ -106,6 +108,7 @@ export interface State {
   axis: Axis
   step: number
   target: Target
+  hasSelection?: boolean
   moveAction?: { name: string; token: number; parent: boolean }
   preview?: Preview
   tx?: number

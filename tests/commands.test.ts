@@ -455,3 +455,22 @@ test('Создание · выброс не сдвигает угол, посл�
   assert.equal(h.state.palette?.phase, 'place')
   assert.equal(h.state.palette?.draft, undefined)
 })
+
+test('Три создания подряд · прерывание, возврат щипка, одно раскрытие — один слой', async () => {
+  const { h, menu, choose, place, feed, hand, created, release } = await scene()
+  for (const n of [0, 2, 24]) {
+    menu()
+    choose(1)
+    place()
+    feed(5, hand('pinch', 0.6, 0.65))
+    const draft = h.state.palette?.draft
+    feed(n)
+    if (n) {
+      feed(6, hand('pinch', 0.36, 0.39))
+      assert.deepEqual(h.state.palette?.draft, draft)
+    }
+    await release()
+    assert.equal(created.length, h.commits)
+  }
+  assert.equal(created.length, 3)
+})

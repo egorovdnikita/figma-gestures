@@ -13,7 +13,7 @@ export function surface(s: State) {
     case 'confirm':
       return { width: 456, height: s.palette.grid || s.palette.lesson ? 332 : 236 }
     default:
-      return { width: 352, height: 56 }
+      return { width: 472, height: 56 }
   }
 }
 

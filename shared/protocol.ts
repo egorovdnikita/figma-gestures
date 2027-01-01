@@ -87,12 +87,15 @@ function validPalette(p: Obj) {
     between(p.progress, 0, 1) &&
     (p.tool === undefined || Object.keys(titles).includes(p.tool)) &&
     (p.armed === undefined ||
-      (p.armed === true && p.cursor !== undefined && ['menu', 'type', 'place'].includes(p.phase))) &&
+      (p.armed === true &&
+        ((p.phase === 'confirm' && !!p.grid) ||
+          (p.cursor !== undefined && ['menu', 'type', 'place'].includes(p.phase))))) &&
     (p.index === undefined ||
       (Number.isInteger(p.index) &&
         between(p.index, 0, p.phase === 'type' ? 41 : p.menu === 'main' ? 11 : 8))) &&
     (p.cursor === undefined || (obj(p.cursor) && between(p.cursor.x, 0, 1) && between(p.cursor.y, 0, 1))) &&
-    (p.suspended === undefined || (p.suspended === true && p.phase === 'drag' && !!p.draft)) &&
+    (p.suspended === undefined ||
+      (p.suspended === true && ((p.phase === 'drag' && !!p.draft) || p.phase === 'confirm'))) &&
     (p.draft === undefined || box(p.draft)) &&
     (p.keyboard === undefined || Object.keys(letters).includes(p.keyboard)) &&
     (p.content === undefined || (typeof p.content === 'string' && p.content.length <= 512)) &&
@@ -118,6 +121,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'pause',
           'cancel',
           'parent',
+          'deselect',
           'tick',
           'hidden',
           'blur',
@@ -143,17 +147,18 @@ function valid(dest: keyof Routes, b: Obj): boolean {
         b.type === 'state' &&
         (b.listening === undefined || typeof b.listening === 'boolean') &&
         (b.adding === undefined || typeof b.adding === 'boolean') &&
-        (b.handle === undefined || (Number.isInteger(b.handle) && between(b.handle, 0, 5))) &&
+        (b.hasSelection === undefined || typeof b.hasSelection === 'boolean') &&
+        (b.handle === undefined || (Number.isInteger(b.handle) && between(b.handle, 0, 9))) &&
         (b.handles === undefined ||
           (Array.isArray(b.handles) &&
-            b.handles.length <= 16 &&
+            b.handles.length <= 20 &&
             b.handles.every(
               (v: unknown) =>
                 Array.isArray(v) &&
                 v.length === 3 &&
                 v.every(Number.isFinite) &&
                 Number.isInteger(v[2]) &&
-                between(v[2], 0, 5),
+                between(v[2], 0, 9),
             ))) &&
         (b.drop === undefined ||
           (obj(b.drop) &&

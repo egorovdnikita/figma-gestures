@@ -16,10 +16,10 @@ struct Desktop: Decodable, Equatable {
       panel, measure, typeface, original, local, selected, children, draft, cursor, container ?? [],
       insertion ?? [],
     ]
-    guard (-1...5).contains(hot ?? -1), [3, 4].contains(rows ?? 3),
-      (marks ?? []).count <= 16,
+    guard (-1...9).contains(hot ?? -1), [3, 4].contains(rows ?? 3),
+      (marks ?? []).count <= 20,
       (marks ?? []).allSatisfy({
-        $0.count == 3 && $0.allSatisfy({ $0.isFinite && abs($0) < 1e8 }) && (0...5).contains($0[2])
+        $0.count == 3 && $0.allSatisfy({ $0.isFinite && abs($0) < 1e8 }) && (0...9).contains($0[2]) && $0[2].rounded() == $0[2]
           && $0[2].rounded() == $0[2]
       }),
       [container ?? [], insertion ?? []].allSatisfy({ $0.isEmpty || $0.count == 5 })
@@ -408,11 +408,11 @@ extension DesktopView {
           fill(CGRect(x: 202, y: 69, width: 174 * d.progress, height: 2), .white, 1)
         }
       } else if let hot = d.hot, hot >= 0 {
-        let title = ["Перенос", "Размер", "Поворот", "Интервал", "Отступы", "Радиус"][hot]
+        let title = ["Перенос", "Размер", "Поворот", "Интервал", "Отступы", "Радиус", "Левый край", "Правый край", "Верхний край", "Нижний край"][hot]
         item(
           8, 176, ["pinch"], title,
           d.preview
-            ? (hot == 2 ? "Поверни кисть" : hot >= 3 ? "Вверх или вниз" : "Веди кисть")
+            ? (hot == 2 ? "Поверни кисть" : hot == 6 || hot == 7 ? "Влево или вправо" : hot >= 3 ? "Вверх или вниз" : "Веди кисть")
             : "Сделай щипок", true)
         item(190, 198, ["open"], "Сохранить", "Раскрой ладонь")
         item(394, 166, ["fist"], "Отмена", "Сожми кулак")
@@ -422,15 +422,15 @@ extension DesktopView {
         item(350, 210, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent)
         if d.holding { fill(CGRect(x: 358, y: 61, width: 194 * d.progress, height: 2), .white) }
       } else {
-        fill(CGRect(x: 284, y: 18, width: 1, height: 48), line)
         if place {
           let locked = d.phase == 5 && d.holding
           item(
-            8, 268, ["pinch"],
+            8, 176, ["pinch"],
             locked ? "Продолжить" : d.phase == 5 ? "Изменить размер" : "Выбрать место",
             locked ? "Повтори щипок" : d.phase == 5 ? "Перемещай кисть" : "Сделай щипок",
             locked || (d.phase == 4 && d.armed))
-          item(292, 268, ["open"], "Создать слой", "Раскрой ладонь", d.phase == 5 && !locked)
+          item(190, 198, ["open"], "Создать слой", "Раскрой ладонь", d.phase == 5 && !locked)
+          item(394, 166, ["fist"], "Отмена", "Сожми кулак")
         } else {
           let edge = d.edge > 0
           let title =
@@ -632,7 +632,7 @@ extension DesktopView {
       border(box, color, r, 1.5)
       if kind != 1 {
         label(
-          ["✥", "", "↻", "↕", "↔", "○"][kind], box.minX, p.y, size, hot ? .white : color, 12, true,
+          ["✥", "", "↻", "↕", "↔", "○", "↔", "↔", "↕", "↕"][kind], box.minX, p.y, size, hot ? .white : color, 12, true,
           .center)
       }
     }

@@ -27,7 +27,7 @@ const s: State = {
   desktop: {
     bounds,
     viewport: { ...bounds, x: 330 },
-    panel: { x: 497, y: 24, width: 352, height: 96 },
+    panel: { x: 497, y: 24, width: 472, height: 96 },
     selectedBox: box,
     measure: [12, 24, 24, 24, 24],
     parent: 'secret parent',
@@ -46,7 +46,7 @@ test('UI3 · девять инструментов и пять состояни�
     now,
   )
   for (const mode of modes) {
-    assert.deepEqual(surface({ ...s, mode }), { width: 352, height: 56 })
+    assert.deepEqual(surface({ ...s, mode }), { width: 472, height: 56 })
     const packet = pack({ ...s, mode })
     assert.ok(packet.length < 4096 - 16 && !packet.includes('secret'))
     assert.equal(JSON.parse(packet.slice(4)).hands.length, 2)
@@ -55,8 +55,8 @@ test('UI3 · девять инструментов и пять состояни�
     ['menu', 456, 482],
     ['type', 576, 466],
     ['confirm', 456, 236],
-    ['place', 352, 56],
-    ['drag', 352, 56],
+    ['place', 472, 56],
+    ['drag', 472, 56],
   ] as const) {
     const state = {
       ...s,
@@ -100,7 +100,7 @@ test('UI3 · центральное окно не прыгает при пано
   })
   const coords: number[][] = []
   Object.assign(h.figma.ui, {
-    getPosition: () => ({ windowSpace: { x: 654, y: 24 }, canvasSpace: { x: 324, y: 24 } }),
+    getPosition: () => ({ windowSpace: { x: 594, y: 24 }, canvasSpace: { x: 264, y: 24 } }),
     reposition: (x: number, y: number) => coords.push([x, y]),
   })
   for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
@@ -116,15 +116,15 @@ test('UI3 · центральное окно не прыгает при пано
     time += 32
     h.send({ type: 'frame', time, hands: [] })
   }
-  assert.deepEqual(coords, [[324, 24]])
+  assert.deepEqual(coords, [[264, 24]])
   assert.equal(h.state.desktop?.viewport.x, 330)
   assert.equal(h.state.desktop?.panel.height, 96)
   assert.equal(h.state.desktop?.viewport.width, 1000)
   h.figma.viewport.bounds = { x: 0, y: 0, width: 1200, height: 520 }
   h.send({ type: 'frame', time: (time += 32), hands: [] })
   assert.deepEqual(coords, [
-    [324, 24],
-    [424, 24],
+    [264, 24],
+    [364, 24],
   ])
   assert.equal(h.state.desktop?.viewport.width, 1200)
   h.send({ type: 'pause' })
@@ -150,4 +150,14 @@ test('UI3 · Swift принимает сообщения всех инструм
   answer = await c.next()
   while (typeof answer === 'object') answer = await c.next()
   assert.equal(answer, 'closed')
+})
+
+test('Схема руки сглаживает два пропуска без продления возраста измерения', () => {
+  const hand = { pose: 'pinch' } as Hand
+  handGeometry([{ hand, points: Array.from({ length: 21 }, () => ({ x: 0.3, y: 0.4 })) }], 16 / 9, now)
+  for (const dt of [40, 80, 120]) {
+    handGeometry([], 16 / 9, now + dt)
+    const result = desktopPacket({ ...s, frameTime: now + dt, tracking: false }, windowInfo, now + dt, true)!
+    assert.equal(JSON.parse(result.slice(4)).hands.length, dt < 110 ? 1 : 0)
+  }
 })

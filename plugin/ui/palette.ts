@@ -134,11 +134,19 @@ export function paletteView(p: Palette, s: State) {
       demo.style.gridTemplateColumns = 'repeat(' + columns + ',1fr)'
       demo.style.gridTemplateRows = 'repeat(' + Math.ceil(count / columns) + ',1fr)'
       demo.style.gap = Math.min(14, Math.max(1, gap / 3), 65 / Math.ceil(count / columns)) + 'px'
-      el('confirmValue').textContent = count + ' слоёв · ' + columns + ' в ряд · ' + gap + ' px'
+      el('confirmValue').textContent =
+        'Исходный слой + ' + (count - 1) + ' коп. · ' + columns + ' в ряд · шаг ' + gap + ' px'
+      demo.classList.toggle('ready', !!p.armed)
     } else if (p.detail) el('confirmValue').textContent = p.detail
     else if (p.number !== undefined) el('confirmValue').textContent = p.number + ' px'
-    else if (p.tool === 'listen') el('confirmValue').textContent = 'Например, «Отступы шестнадцать»'
-    el('confirmChoice').textContent = p.tool?.startsWith('slot') ? 'Привязать' : label
+    else if (p.tool === 'listen') el('confirmValue').textContent = 'Например, «Закругление 16»'
+    el('confirmChoice').textContent = p.grid
+      ? 'Grid · Auto Layout · ' + p.grid.count + ' шт.'
+      : p.tool === 'voice' && s.target.name && !p.draft
+        ? s.target.name
+        : p.tool?.startsWith('slot')
+          ? 'Привязать'
+          : label
     el('swatch').hidden = !(p.tool! in colors)
     el('swatch').style.background = colors[p.tool as keyof typeof colors] || ''
   }

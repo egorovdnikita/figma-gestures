@@ -33,7 +33,12 @@ func tests() throws {
   let overlayPacket = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:handles))
   guard case .aim(let target?) = try Command.decode(overlayPacket) else {fatalError()}
   check(target.desktop?.hot == 3, "ручка интервала")
-  handles["marks"] = [[100,200,6]]
+  handles["marks"] = (6...9).map { [100,200,$0] }
+  handles["hot"] = 9
+  let sides = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:handles))
+  guard case .aim(let edge?) = try Command.decode(sides) else {fatalError()}
+  check(edge.desktop?.hot == 9, "ручки сторон фрейма")
+  handles["marks"] = [[100,200,10]]
   let badMarks = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:handles))
   check((try? Command.decode(badMarks)) == nil, "неизвестная ручка")
   let packet = Data("hud:".utf8) + (try JSONSerialization.data(withJSONObject:sample))

@@ -996,3 +996,53 @@ test('От суставов до панели · сведение пальцев
     }
   }
 })
+
+test('Видимый контакт при перекрытии свободных пальцев в четырёх углах клавиатуры', () => {
+  for (const x of [0.26, 0.74])
+    for (const y of [0.14, 0.58])
+      for (const gap of [0, 12, 24]) {
+        const input = pointingAt(x, y),
+          t = new Tracker()
+        t.calibration.useRange()
+        const start = detect(t, input, 100)
+        input.points[4] = { ...input.points[8], x: input.points[8].x + gap / 1280 }
+        const points = input.points.map((p, i) => ([11, 12, 15, 16, 20].includes(i) ? null : p))
+        t.update([], 1280, 720, 140, [{ side: input.side, points }])
+        assert.equal(t.partials[0]?.hand.id, start.hand.id)
+        assert.equal(t.partials[0]?.hand.pose, 'pinch')
+        assert.equal(t.partials[0].points[12], null)
+        points[8] = null
+        t.update([], 1280, 720, 180, [{ side: input.side, points }])
+        assert.equal(t.partials.length, 0)
+      }
+})
+test('При правке близкая рука после провала возвращает ID, удалённая — нет', () => {
+  for (const drift of [0, 0.2]) {
+    const t = new Tracker(),
+      input = hand()
+    const id = detect(t, input, 100).hand.id
+    for (let time = 140; time <= 900; time += 40) t.update([], 1280, 720, time, [], true)
+    input.points.forEach((p) => (p.x += drift))
+    const result = t.update([input], 1280, 720, 940, [], true)
+    assert.equal(result[0].hand.id === id, drift === 0)
+  }
+})
+
+test('После перекрытия свободного пальца и пропуска полная кисть продолжает прежний захват', () => {
+  const tracker = new Tracker()
+  tracker.calibration.useRange()
+  const input = pointingAt(0.5, 0.4)
+  input.points[4] = { ...input.points[8] }
+  const id = detect(tracker, input, 100).hand.id
+  tracker.update(
+    [],
+    1280,
+    720,
+    140,
+    [{ side: input.side, points: input.points.map((p, i) => (i === 16 ? null : p)) }],
+    true,
+  )
+  assert.equal(tracker.partials[0]?.hand.id, id)
+  tracker.update([], 1280, 720, 180, [], true)
+  assert.equal(tracker.update([input], 1280, 720, 220, [], true)[0].hand.id, id)
+})

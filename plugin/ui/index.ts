@@ -37,7 +37,8 @@ const showGuide = createGuide((mode) => {
   demoMode = mode
   pairing()
 })
-let handCount = 0
+let handCount = 0,
+  lastVisible = 0
 let lastSample = -Infinity
 let pairs = new PairStats()
 const offHold = new Hold()
@@ -120,6 +121,7 @@ const hold = get('hold') as HTMLProgressElement
 function clearView() {
   lastSample = -Infinity
   handCount = 0
+  lastVisible = 0
   gripCount = ''
   gripHint = ''
   delete get('camera').dataset.edge
@@ -275,13 +277,18 @@ let pointFrames = 0,
 function sample(s: Sample) {
   const now = performance.now()
   const allowPartial =
-    state?.active && !state.palette && state.handsFree && (state.preview || state.mode === 'browse')
+    state?.active &&
+    state.handsFree &&
+    (state.palette
+      ? ['menu', 'type', 'drag', 'place'].includes(state.palette.phase)
+      : state.preview || state.mode === 'browse')
   const observations = tracker.update(
     s.detections,
     s.width,
     s.height,
     now,
     allowPartial ? s.fragments : undefined,
+    !!(state?.active && state.handsFree && state.preview),
   )
   const visible = [...observations, ...tracker.partials].sort((a, b) => a.hand.id - b.hand.id)
   const partial = tracker.partials.length > 0
@@ -308,7 +315,8 @@ function sample(s: Sample) {
     )
   }
   const pinches = hands.filter((h) => h.pose === 'pinch').length
-  handCount = hands.length
+  if (hands.length) lastVisible = now
+  if (hands.length || now - lastVisible >= 110 || tracker.overlap) handCount = hands.length
   gripCount = handCount
     ? (handCount === 1 ? '1 кисть' : '2 кисти') +
       (pinches ? ' · ' + (pinches === 1 ? '1 щипок' : '2 щипка') : '')
@@ -537,15 +545,17 @@ function readout(s: State) {
   const guidance = [selectionHint, layoutHint, startHint].filter(Boolean).join(' ')
   const resume = s.edgeRemaining !== undefined && !tracking && !!preview
   const required =
-    mode === 'size'
-      ? 'два щипка'
-      : mode === 'copy'
-        ? 'большой палец вверх'
-        : mode === 'rotate' && s.handsFree
-          ? 'ладонь и щипок'
-          : mode === 'move' || mode === 'rotate'
-            ? 'щипок'
-            : 'два пальца'
+    s.handle !== undefined
+      ? 'щипок'
+      : mode === 'size'
+        ? 'два щипка'
+        : mode === 'copy'
+          ? 'большой палец вверх'
+          : mode === 'rotate' && s.handsFree
+            ? 'ладонь и щипок'
+            : mode === 'move' || mode === 'rotate'
+              ? 'щипок'
+              : 'два пальца'
   const hint =
     (waitingForFocus ? 'Вернись в Figma. Обзор включится сам' : '') ||
     (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
@@ -703,7 +713,16 @@ function render() {
   readout(state)
   if (floating) {
     desktopUI(state, handCount, get('hint').textContent || state.hint)
+    const abort = !!(state.palette || state.preview || state.adding || state.listening)
+    const idle = state.active && !abort
+    get('abortTool').hidden = !abort
+    get('clearLayer').hidden =
+      !idle || !(state.desktop?.selectedBox || state.target.name || state.hasSelection)
+    get('upLayer').hidden = !idle || !state.desktop?.parent
+    text('upLayer', '↑ ' + (state.desktop?.parent || 'Родитель'))
+    text('modalClose', state.palette?.phase === 'menu' ? 'Выйти' : 'Отмена')
     const voice = button('voice')
+    voice.hidden = abort && !state.listening
     voice.disabled = !state.active || !!state.preview
     voice.setAttribute('aria-pressed', String(!!state.listening))
     voice.title = state.listening ? 'Остановить микрофон' : 'Голосовая команда · только на Mac'
@@ -775,6 +794,9 @@ select('axis').onchange = () => {
   axis = select('axis').value as Axis
   setTool('padding')
 }
+button('abortTool').onclick = () => send({ type: 'cancel' })
+button('upLayer').onclick = () => send({ type: 'parent' })
+button('clearLayer').onclick = () => send({ type: 'deselect' })
 button('voice').onclick = () => send({ type: state?.listening ? 'mute' : 'listen' })
 button('toolPause').onclick = () => {
   document.body.focus()

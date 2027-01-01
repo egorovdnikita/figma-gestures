@@ -1,4 +1,4 @@
-import { edgeGraceMs, type Hand, type PinchRange } from '../shared/types'
+import { edgeGraceMs, occlusionGraceMs, type Hand, type PinchRange } from '../shared/types'
 import { continueHand, type Continuation, type Fragment, type Visible } from './partial'
 import { Pointing } from './pointing'
 import { conflict } from './overlap'
@@ -179,6 +179,7 @@ export class Tracker {
     height: number,
     at: number,
     fragments: Fragment[] = [],
+    holding = false,
   ): Observed[] {
     const continuous = at > this.previousTime && at - this.previousTime <= 200
     this.previousTime = at
@@ -219,16 +220,17 @@ export class Tracker {
       const dt = prior ? at - prior.at : Infinity
       const returning = prior?.missed || dt > 180 || !!prior?.fragment
       const edge = continuous && !this.overlap && prior?.missed && prior.edge && dt <= edgeGraceMs
+      const recovering = holding && continuous && !this.overlap && prior?.missed
       const same =
         prior &&
         dt > 0 &&
         ((edge && edgeReturn(prior, raw, width, height)) ||
           (prior.fragment &&
-            !prior.missed &&
-            dt <= 180 &&
+            (!prior.missed || recovering) &&
+            dt <= (recovering ? occlusionGraceMs : 180) &&
             fromFragment(prior.fragment, raw, width, height)) ||
           (!prior.fragment &&
-            dt <= trackLifetime &&
+            dt <= (recovering ? occlusionGraceMs : trackLifetime) &&
             (returning
               ? nearbyPalm(prior.points, raw, width, height)
               : Math.hypot(prior.points[0].x - (1 - raw[0].x), prior.points[0].y - raw[0].y) < 0.18)))
@@ -260,7 +262,8 @@ export class Tracker {
         dy(2, 4) > palm * 0.5 &&
         dy(3, 4) > palm * 0.18 &&
         Math.abs(dx(2, 4)) < dy(2, 4) * 0.85 &&
-        dy(5, 4) > palm * 0.22
+        dy(5, 4) > palm * 0.22 &&
+        dist(4, 9) > palm * 0.8
       // Для «Интервала» кончик согнутого пальца может проецироваться чуть
       // выше его среднего сустава. Гистерезис относится только к этой позе,
       // строгие критерии кулака, открытой ладони и щипка остаются прежними.
@@ -354,16 +357,25 @@ export class Tracker {
         // Короткий провал у границы не требует показывать запястье заново.
         // Сам захват восстановит Gesture только после устойчивой серии.
         if (!prior || (prior.missed && !prior.edge) || at - prior.at > 160) continue
-        const next = continueHand(points, prior, width, height, at - prior.at, this.calibration.pinchRange[1])
+        const next = continueHand(
+          points,
+          prior,
+          width,
+          height,
+          at - prior.at,
+          this.calibration.pinchRange[1],
+          this.calibration.pinchRange[0],
+        )
         if (!next) continue
         this.partials.push(next)
         active.set(side, {
           ...prior,
           missed: false,
+          pose: next.hand.pose,
           fragment: next.points,
           edge: next.edge,
           at,
-          lastPinch: prior.pose === 'pinch' ? at : undefined,
+          lastPinch: next.hand.pose === 'pinch' ? at : undefined,
         })
       }
     }
@@ -371,7 +383,13 @@ export class Tracker {
     // observed не добавляем, срок отсчитываем от последней реальной точки.
     for (const [side, track] of this.tracks) {
       const edge = continuous && !this.overlap ? track.edge : undefined
-      if (active.has(side) || at <= track.at || at - track.at > (edge ? edgeGraceMs : trackLifetime)) continue
+      if (
+        active.has(side) ||
+        at <= track.at ||
+        at - track.at >
+          (edge ? edgeGraceMs : holding && continuous && !this.overlap ? occlusionGraceMs : trackLifetime)
+      )
+        continue
       if (duplicate && input[0].side === side) continue
       if (edge) this.edgeIds.push(track.id)
       active.set(side, { ...track, edge, missed: true })

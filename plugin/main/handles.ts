@@ -1,9 +1,32 @@
 import { eligible, inspect } from './document'
 import type { Hand, Mode, Change } from '../../shared/types'
 import { angleDelta, initial } from '../../shared/gesture'
+import { localVector } from './geometry'
 import { Hold } from '../../shared/handsFree'
-export const tools = ['move', 'size', 'rotate', 'gap', 'padding', 'radius'] as const
-export const labels = ['Перемещение', 'Размер', 'Поворот', 'Интервал', 'Отступы', 'Радиус']
+export const tools = [
+  'move',
+  'size',
+  'rotate',
+  'gap',
+  'padding',
+  'radius',
+  'size',
+  'size',
+  'size',
+  'size',
+] as const
+export const labels = [
+  'Перемещение',
+  'Размер',
+  'Поворот',
+  'Интервал',
+  'Отступы',
+  'Радиус',
+  'Левый край',
+  'Правый край',
+  'Верхний край',
+  'Нижний край',
+]
 export type Handle = { x: number; y: number; kind: number; mode: Mode }
 export function controls(): Handle[] {
   const s = figma.currentPage.selection,
@@ -43,6 +66,19 @@ export function controls(): Handle[] {
       add(4, w / 2, h - n.paddingBottom / 2)
     }
   }
+  if (
+    n.type === 'FRAME' &&
+    n.layoutSizingHorizontal === 'FIXED' &&
+    n.layoutSizingVertical === 'FIXED' &&
+    !inspect('size', 'all').reason
+  ) {
+    const y = n.layoutMode === 'NONE' ? h / 2 : h / 3,
+      x = n.layoutMode === 'NONE' ? w / 2 : w / 3
+    add(6, 0, y)
+    add(7, w, y)
+    add(8, x, 0)
+    add(9, x, h)
+  }
   if (!inspect('move', 'all').reason) add(0, w / 2, h / 2)
   return result
 }
@@ -63,6 +99,7 @@ export class HandleDrag {
   private start: Hand
   private base = initial()
   private frozen = false
+  private trail: Hand[] = []
   change: Change = initial()
   constructor(
     readonly handle: Handle,
@@ -72,6 +109,7 @@ export class HandleDrag {
   }
   lost() {
     this.frozen = true
+    this.trail = []
     this.release.reset()
   }
   update(h: Hand, time: number) {
@@ -87,8 +125,12 @@ export class HandleDrag {
       this.base = { ...this.change }
       this.frozen = false
     }
-    const dx = h.x - this.start.x,
-      dy = h.y - this.start.y
+    this.trail.push(h)
+    if (this.trail.length > 3) this.trail.shift()
+    const mid = (k: 'x' | 'y') =>
+      this.trail.length === 3 ? this.trail.map((p) => p[k]).sort((a, b) => a - b)[1] : h[k]
+    const dx = mid('x') - this.start.x,
+      dy = mid('y') - this.start.y
     const step = (v: number) => (Math.abs(v) < 0.006 ? 0 : v)
     switch (this.handle.mode) {
       case 'move': {
@@ -101,6 +143,12 @@ export class HandleDrag {
         const b = figma.viewport.bounds
         const n = figma.currentPage.selection[0],
           m = n.absoluteTransform
+        if (this.handle.kind >= 6) {
+          const v = localVector(m, step(dx) * b.width, step(dy) * b.height)
+          this.change.edge = this.handle.kind
+          this.change.delta = this.base.delta + Math.round(this.handle.kind < 8 ? v.x : v.y)
+          break
+        }
         const x = this.handle.x - m[0][2] - (m[0][0] * n.width + m[0][1] * n.height) / 2
         const y = this.handle.y - m[1][2] - (m[1][0] * n.width + m[1][1] * n.height) / 2
         this.change.factor = Math.max(

@@ -3,7 +3,7 @@ import type { Edge, Point } from './tracking'
 
 export type Visible = (Point | null)[]
 export type Fragment = { side: string; points: Visible }
-export type Continuation = { hand: Hand; points: Visible; edge: Edge }
+export type Continuation = { hand: Hand; points: Visible; edge?: Edge }
 
 // Только продолжение уже распознанного жеста. В шаблоне остаётся последняя
 // полная кисть, в измерениях — только точки текущего кадра.
@@ -14,9 +14,11 @@ export function continueHand(
   height: number,
   dt: number,
   release: number,
+  close: number,
 ): Continuation | undefined {
-  const { id, pose, points: reference } = prior
-  if (pose !== 'pinch' && pose !== 'two' && pose !== 'open') return
+  const { id, points: reference } = prior
+  let pose = prior.pose
+  if (pose !== 'pinch' && pose !== 'two' && pose !== 'open' && pose !== 'point') return
   if (raw.filter(Boolean).length < 9 || !raw[5] || !raw[9] || !raw[17]) return
   const last = prior.fragment ?? reference
   const distance = (a: Point, b: Point) => Math.hypot((a.x - b.x) * width, (a.y - b.y) * height)
@@ -33,7 +35,27 @@ export function continueHand(
     const y = center.y + reference[i].y - reference[9].y
     return (edge === 'top' ? y : 1 - y) * height < Math.min(height * 0.085, span * 0.46)
   }
-  if (!raw.some((p, i) => !p && clipped(i))) return
+  const atEdge = raw.some((p, i) => !p && clipped(i))
+  // В центре могут перекрыться свободные пальцы. Контакт определяют только
+  // видимые кончики, положение костяшек и выход указательного за ладонь.
+  if (!atEdge || pose === 'point') {
+    if (
+      (pose !== 'pinch' && pose !== 'point') ||
+      !raw[0] ||
+      !raw[4] ||
+      !raw[8] ||
+      !raw[13] ||
+      raw.filter(Boolean).length < 14
+    )
+      return
+    const x = (a: number, b: number) => (raw[a]!.x - raw[b]!.x) * width
+    const y = (a: number, b: number) => (raw[a]!.y - raw[b]!.y) * height
+    const forward = (x(8, 5) * x(9, 0) + y(8, 5) * y(9, 0)) / (palm * Math.max(1, distance(raw[9], raw[0])))
+    const outward = (x(8, 5) * x(5, 17) + y(8, 5) * y(5, 17)) / (palm * palm)
+    if (forward < 0.22 && !(forward > 0 && outward > 0.28)) return
+    if (pose === 'point' && distance(raw[4], raw[8]) >= palm * close) return
+    pose = 'pinch'
+  }
   const follows = (i: number, tolerance: number) => {
     const p = raw[i]
     if (!p) return clipped(i)
@@ -52,7 +74,7 @@ export function continueHand(
       !raw[8] ||
       distance(raw[4], raw[8]) > palm * release ||
       distance(raw[8], raw[5]) < palm * 0.2 ||
-      !follows(8, 0.55)
+      !follows(8, prior.pose === 'point' ? 0.95 : 0.55)
     )
       return
   } else {
@@ -65,7 +87,7 @@ export function continueHand(
       return
     if (raw[4] && raw[8] && distance(raw[4], raw[8]) < palm * 0.25) return
   }
-  const alpha = 1 - Math.exp(-dt / 40)
+  const alpha = prior.pose === 'point' ? 1 : 1 - Math.exp(-dt / 40)
   const points = raw.map((p, i) => {
     if (!p) return null
     const q = last[i]
@@ -80,5 +102,5 @@ export function continueHand(
   const angle = (Math.atan2((a.y - b.y) * height, (b.x - a.x) * width) * 180) / Math.PI
   // Расстояние пальцев не участвует в вертикальной регулировке.
   const spread = points[8] && points[12] ? Math.min(10, distance(points[8], points[12]) / palm) : 0
-  return { hand: { id, pose, x, y, angle, spread }, points, edge }
+  return { hand: { id, pose, x, y, angle, spread }, points, edge: atEdge ? edge : undefined }
 }

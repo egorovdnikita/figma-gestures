@@ -275,6 +275,7 @@ export interface Snapshot {
   matrix: Transform
   container: Transform
   values: number[]
+  edgeLimits?: number[]
   limits: { min: number; max: number }
   hugX: boolean
   hugY: boolean
@@ -330,6 +331,12 @@ function snapshot(mode: Mode, axis: Axis, tx: number, resolved?: Editable): Snap
     container,
     values,
     signature,
+    edgeLimits:
+      node.type === 'FRAME' &&
+      node.layoutSizingHorizontal === 'FIXED' &&
+      node.layoutSizingVertical === 'FIXED'
+        ? [node.minWidth ?? 1, node.maxWidth ?? Infinity, node.minHeight ?? 1, node.maxHeight ?? Infinity]
+        : undefined,
     limits: scaled ? scaleLimits(scaled) : proportionalLimits(node),
     hugX: node.layoutSizingHorizontal === 'HUG',
     hugY: node.layoutSizingVertical === 'HUG',
@@ -378,6 +385,22 @@ function propose(s: Snapshot, change: Change): Plan {
     const signed = (n: number) => (n > 0 ? '+' : '') + fmt(n)
     result.value = 'ΔX ' + signed(v.x) + ' · ΔY ' + signed(v.y) + ' px'
     result.changed = box.x !== old.x || box.y !== old.y
+  } else if (mode === 'size' && change.edge !== undefined) {
+    const k = change.edge
+    if (!s.edgeLimits || ![6, 7, 8, 9].includes(k)) throw Error(CHANGED)
+    const horizontal = k < 8,
+      near = k === 6 || k === 8,
+      field = horizontal ? 'width' : 'height'
+    const axis = horizontal ? 0 : 1,
+      i = axis * 2
+    const requested = old[field] + (near ? -change.delta : change.delta)
+    box[field] = Math.max(1, s.edgeLimits[i], Math.min(requested, s.edgeLimits[i + 1]))
+    if (near) {
+      box.x += matrix[0][axis] * (old[field] - box[field])
+      box.y += matrix[1][axis] * (old[field] - box[field])
+    }
+    result.changed = box[field] !== old[field]
+    result.value = size(old) + ' → ' + size(box) + ' px'
   } else if (mode === 'size' || mode === 'rotate') {
     const angle = mode === 'rotate' ? wrap(change.angle) : 0
     const factor = mode === 'size' ? Math.min(s.limits.max, Math.max(s.limits.min, change.factor)) : 1
