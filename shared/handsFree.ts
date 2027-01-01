@@ -39,8 +39,9 @@ export const defaultSteps: Record<Mode, number> = {
   radius: 2,
 }
 
-// Жест определяет инструмент до захвата. После захвата режим и цель неизменны.
-export function toolFor(hands: Hand[]): Mode | undefined {
+// У прямоугольника и обычного фрейма из трёх числовых инструментов есть
+// только радиус. Для Auto Layout сохраняем три зоны зеркального кадра.
+export function toolFor(hands: Hand[], radiusOnly = false): Mode | undefined {
   if (!hands.length) return
   if (hands.every((h) => h.pose === 'open')) return 'browse'
   if (hands.length === 2) {
@@ -52,5 +53,5 @@ export function toolFor(hands: Hand[]): Mode | undefined {
   if (h.pose === 'point') return 'select'
   if (h.pose === 'pinch') return 'move'
   if (h.pose === 'thumb') return 'copy'
-  if (h.pose === 'two') return h.x < 0.36 ? 'gap' : h.x > 0.64 ? 'radius' : 'padding'
+  if (h.pose === 'two') return radiusOnly || h.x > 0.64 ? 'radius' : h.x < 0.36 ? 'gap' : 'padding'
 }

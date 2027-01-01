@@ -83,3 +83,57 @@ test('При скрытии Figma сохраняются обе завершён
   measure()
   assert.equal(label.title, '')
 })
+
+test('Порог щипка восстанавливается после перезапуска без сохранения кадров или идентификаторов', async () => {
+  const { host } = await import('./host')
+  const { Calibration } = await import('../controller/tracking')
+  const data = new Map<string, unknown>()
+  const storage = {
+    async getAsync(k: string) {
+      return data.get(k)
+    },
+    async setAsync(k: string, v: unknown) {
+      data.set(k, v)
+    },
+  }
+  const first = await host(() => 1000, storage)
+  first.send({ type: 'connect' })
+  first.send({ type: 'paired' })
+  first.send({ type: 'calibration', range: [0.23, 0.42] })
+  first.send({ type: 'ready' })
+  assert.equal(data.size, 1)
+  assert.equal(JSON.stringify([...data.values()]), '[[0.23,0.42]]')
+  const next = await host(() => 2000, storage)
+  await new Promise(setImmediate)
+  for (const type of ['connect', 'paired', 'ready'] as const) next.send({ type })
+  const cal = new Calibration()
+  cal.useRange(next.state.range)
+  assert.ok(cal.ready)
+  assert.deepEqual(cal.pinchRange, [0.23, 0.42])
+  assert.equal(cal.spreadRange, null)
+  assert.equal(next.state.active, false)
+  next.send({ type: 'handsFree' })
+  next.send({ type: 'calibration', range: [0.19, 0.36] })
+  assert.equal(JSON.stringify([...data.values()]), '[[0.23,0.42]]')
+})
+test('С повреждённым профилем камера доступна и щипок работает со штатными порогами', async () => {
+  const { host } = await import('./host')
+  const { Calibration } = await import('../controller/tracking')
+  for (const range of [[0.1, 0.3], [0.2, 0.38, 1], ['one', 0.5], null]) {
+    assert.equal(
+      receiver('main')(JSON.stringify({ seq: 1, v: 1, body: { type: 'calibration', range } })),
+      null,
+    )
+    const h = await host(() => 1000, {
+      async getAsync() {
+        return range
+      },
+      async setAsync() {},
+    })
+    for (const type of ['connect', 'paired', 'ready'] as const) h.send({ type })
+    const cal = new Calibration()
+    cal.useRange(h.state.range)
+    assert.ok(cal.ready)
+    assert.deepEqual(cal.pinchRange, [0.25, 0.4])
+  }
+})

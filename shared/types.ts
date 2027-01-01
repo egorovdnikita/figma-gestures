@@ -41,6 +41,7 @@ export type Hand = {
   angle: number
 }
 export type Frame = { hands: Hand[]; time: number }
+export type PinchRange = [number, number]
 export type Command =
   | {
       type:
@@ -58,6 +59,7 @@ export type Command =
         | 'blur'
     }
   | { type: 'apply'; tx: number }
+  | { type: 'calibration'; range: PinchRange }
   | { type: 'moveSelection'; token: number; step: number }
   | { type: 'compact'; compact: boolean }
   | { type: 'mode'; mode: Mode; axis: Axis; step: number }
@@ -66,6 +68,8 @@ export interface State {
   type: 'state'
   frameTime?: number
   handsFree?: boolean
+  range?: PinchRange
+  radiusOnly?: boolean
   active: boolean
   ready: boolean
   tracking: boolean

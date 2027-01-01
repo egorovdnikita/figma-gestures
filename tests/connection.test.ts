@@ -150,7 +150,7 @@ async function setup() {
     },
   }
 }
-test('Figma проверяет помощника без включения. Калибровка, скрытие, перезапуск и закрытие', async () => {
+test('Обычный старт сразу готов к работе. Пять шагов только при ручной настройке', async () => {
   const h = await setup()
   h.socket.authenticate()
   assert.equal(h.session.stage, 'standby')
@@ -158,17 +158,18 @@ test('Figma проверяет помощника без включения. К�
   h.link.start()
   h.socket.emit('permission')
   h.socket.emit('running')
+  assert.equal(h.session.stage, 'ready')
+  assert.deepEqual(h.events, ['connect', 'paired', 'ready'])
+  assert.deepEqual(h.commands, ['start'])
   h.link.show(true)
-  h.link.show(true)
-  assert.equal(h.session.stage, 'calibration')
-  h.link.calibrated()
   h.link.show(true)
   h.link.show(false)
   h.link.restart()
+  assert.equal(h.session.stage, 'calibration')
   h.link.show(true)
   h.link.calibrated()
   h.callbacks.pagehide()
-  assert.deepEqual(h.commands, ['start', 'show', 'hide', 'show', 'hide', 'show', 'hide', 'stop'])
+  assert.deepEqual(h.commands, ['start', 'show', 'hide', 'show', 'hide', 'stop'])
   assert.deepEqual(h.events, ['connect', 'paired', 'ready', 'connect', 'paired', 'ready', 'disconnect'])
 })
 test('Отмена системного запроса игнорирует запоздалый ответ. Новое соединение ждёт явного старта', async () => {

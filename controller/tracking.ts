@@ -1,5 +1,5 @@
 import { conflict } from './overlap'
-import type { Hand } from '../shared/types'
+import type { Hand, PinchRange } from '../shared/types'
 
 export type Point = { x: number; y: number }
 export type Detection = { side: string; score: number; points: Point[] }
@@ -43,7 +43,7 @@ export const prompts = [
   'Калибровка завершена',
 ]
 
-/** Измерения существуют только внутри текущего сеанса. */
+/** Вне сеанса нужны только два порога. Точки и образцы остаются в памяти. */
 export class Calibration {
   stage = 0
   progress = 0
@@ -52,17 +52,23 @@ export class Calibration {
   private id = 0
   private samples: number[] = []
   private values: number[] = []
+  private preset?: PinchRange
+  useRange(range: PinchRange = [0.25, 0.4]) {
+    this.preset = [...range]
+    this.stage = prompts.length - 1
+  }
   get ready() {
     return this.stage === prompts.length - 1
   }
-  get pinchRange() {
+  get pinchRange(): PinchRange {
+    if (this.preset) return this.preset
     if (this.stage < 3) return [0.25, 0.4]
     const lo = this.values[1]
     const span = this.values[2] - lo
     return [clamp(lo + span * 0.22, 0.18, 0.32), clamp(lo + span * 0.43, 0.36, 0.5)]
   }
   get spreadRange() {
-    return this.ready ? this.values.slice(3) : null
+    return this.ready && !this.preset ? this.values.slice(3) : null
   }
   update(observed: Observed[], at: number) {
     if (this.ready) return

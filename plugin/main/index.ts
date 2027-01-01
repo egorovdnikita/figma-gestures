@@ -1,5 +1,5 @@
-import { receiver, encode } from '../../shared/protocol'
-import type { State, Command, Frame, Mode } from '../../shared/types'
+import { receiver, encode, validRange } from '../../shared/protocol'
+import type { State, Command, Frame, Mode, Hand } from '../../shared/types'
 import { defaultSteps, Hold, toolFor } from '../../shared/handsFree'
 import { Gesture, prompts } from '../../shared/gesture'
 import {
@@ -53,6 +53,19 @@ let snap: Snapshot | undefined,
 let session: 'offline' | 'waiting' | 'paired' | 'ready' = 'offline'
 let fatal = false,
   uiLoaded = false
+const rangeKey = 'pinch-range-v1'
+// Камера и управление не зависят от доступности локальных настроек.
+if (figma.clientStorage) {
+  void figma.clientStorage
+    .getAsync(rangeKey)
+    .then((value) => {
+      if (!state.range && validRange(value)) {
+        state.range = value
+        if (!state.active) render()
+      }
+    })
+    .catch(() => {})
+}
 const isCanvas = () => state.mode === 'browse' || state.mode === 'select'
 function notice(message?: string, ms = 3000) {
   state.notice = message
@@ -62,12 +75,14 @@ const actionHold = new Hold()
 let autoHint = ''
 let lastCommand = ''
 let pointedAt = 0
+const pointerSamples: Hand[] = []
 let pairedAt = 0
 
 let moving: ReturnType<typeof liveMove> | undefined
 let fineUntil = 0,
   fine = false
 function clear(wait = false) {
+  pointerSamples.length = 0
   actionHold.reset()
   autoHint = ''
   pointedAt = 0
@@ -127,6 +142,10 @@ function stop() {
   last = 0
 }
 function refresh() {
+  const [node] = figma.currentPage.selection
+  state.radiusOnly =
+    figma.currentPage.selection.length === 1 &&
+    (node.type === 'RECTANGLE' || (node.type === 'FRAME' && node.layoutMode === 'NONE'))
   state.target = inspect(state.mode, state.axis)
   if (state.target.reason && state.active && !state.handsFree) stop()
 }
@@ -149,6 +168,7 @@ function fail(e: unknown) {
   render()
 }
 function lose(resetGesture = true) {
+  pointerSamples.length = 0
   actionHold.reset()
   autoHint = ''
   pointedAt = 0
@@ -224,7 +244,7 @@ function route(m: Frame): Frame | undefined {
     autoHint = lastCommand === 'pick' ? 'Отпусти щипок. Следующий двигает слой' : 'Отпусти второй щипок'
     return
   }
-  const mode = toolFor(hands)
+  const mode = toolFor(hands, state.radiusOnly)
   if (!snap && mode === 'move' && (lastCommand === 'partial' || time - pairedAt < 200)) {
     // При потере второй кисти во время захвата не превращаем тот же
     // непрерывный щипок в перенос, даже если рука пропала надолго.
@@ -258,6 +278,7 @@ function route(m: Frame): Frame | undefined {
     return
   }
   if (mode === 'select') pointedAt = time
+  else pointerSamples.length = 0
   if (state.mode === 'select' && pointedAt && time - pointedAt <= 350 && mode === 'move') {
     // Щипок после указания предназначен только для выбора. Пустое попадание
     // не должно сдвигать предыдущую цель.
@@ -291,6 +312,17 @@ function route(m: Frame): Frame | undefined {
     return
   }
   if (mode === 'rotate') return { ...m, hands: hands.filter((x) => x.pose === 'pinch') }
+  if (mode === 'select') {
+    // В момент сведения пальцев указатель может на один кадр уйти на
+    // соседний слой. На миниатюре и при выборе используем одну точку.
+    if (pointerSamples[0]?.id !== h.id) pointerSamples.length = 0
+    pointerSamples.push(h)
+    if (pointerSamples.length > 3) pointerSamples.shift()
+    if (pointerSamples.length === 3) {
+      const median = (key: 'x' | 'y') => pointerSamples.map((p) => p[key]).sort((a, b) => a - b)[1]
+      return { time, hands: [{ ...h, x: median('x'), y: median('y') }] }
+    }
+  }
   return m
 }
 function frame(m: Frame) {
@@ -465,6 +497,14 @@ async function handle(m: Command) {
       break
     case 'paired':
       if (session === 'waiting') session = 'paired'
+      break
+    case 'calibration':
+      if (session !== 'paired' || state.active) return
+      state.range = m.range
+      void figma.clientStorage.setAsync(rangeKey, m.range).catch(() => {
+        notice('Настройка щипка доступна только в этом сеансе')
+        render()
+      })
       break
     case 'ready':
       if (session !== 'paired') return

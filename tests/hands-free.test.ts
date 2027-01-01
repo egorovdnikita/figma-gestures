@@ -359,3 +359,70 @@ test('Устойчивый перенос не перехватывается д
   assert.equal(h.card.x, 50)
   assert.equal(h.commits, 1)
 })
+
+test('Автоуправление переключается между холстом, объектом и макетом без команды mode', async () => {
+  const { h, hold } = await setup()
+  hold(9, open)
+  assert.equal(h.state.mode, 'browse')
+  hold(9, pinch)
+  hold(6, hand('pinch', 0.55))
+  hold(8, open)
+  assert.equal(h.card.x, 50)
+  hold(9, hand('two', 0.25))
+  hold(9, hand('two', 0.25, 1, 0.52))
+  assert.equal(h.state.mode, 'gap')
+  hold(6, open)
+  await new Promise(setImmediate)
+  assert.equal(h.card.itemSpacing, 16)
+  hold(8, open)
+  assert.equal(h.state.mode, 'browse')
+  assert.equal(h.commits, 2)
+  assert.equal(h.state.handsFree, true)
+})
+test('Два пальца в любой зоне меняют радиус обычного фрейма, настройки Auto Layout не затронуты', async () => {
+  for (const x of [0.15, 0.5, 0.8]) {
+    const { h, hold } = await setup()
+    h.card.layoutMode = 'NONE'
+    h.events.selectionchange()
+    hold(9, hand('two', x))
+    hold(9, hand('two', x, 1, 0.52))
+    assert.equal(h.state.mode, 'radius')
+    hold(6, open)
+    await new Promise(setImmediate)
+    assert.equal(h.card.topLeftRadius, 2)
+    assert.equal(h.card.paddingTop, 8)
+    assert.equal(h.card.itemSpacing, 12)
+    assert.equal(h.commits, 1)
+  }
+})
+test('Дрожание и выброс перед отпусканием не меняют размер или угол', async () => {
+  for (const isSize of [true, false]) {
+    const { h, hold } = await setup()
+    const first = isSize ? hand('pinch', 0.3) : open
+    const second = hand('pinch', 0.7, 2)
+    hold(9, first, second)
+    hold(5, first, hand('pinch', 0.703, 2, 0.4, 1))
+    assert.equal(h.state.preview?.changed, false)
+    hold(5, first, hand('pinch', 0.8, 2, 0.4, 30))
+    const expected = h.state.preview?.value
+    hold(1, first, hand('pinch', 0.95, 2, 0.4, 62))
+    assert.equal(h.state.preview?.value, expected)
+    hold(6, open, hand('open', 0.8, 2))
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 1)
+    if (isSize) assert.equal(h.card.width, 200)
+    else assert.ok(Math.abs(h.card.rotation - 30) < 0.001)
+  }
+})
+
+test('Один скачок указателя при сведении пальцев не сбивает выбор на миниатюре', async () => {
+  const { h, hold } = await setup()
+  h.page.selection = []
+  h.events.selectionchange()
+  hold(10, hand('point', 0.08))
+  hold(1, hand('point', 0.21))
+  assert.equal(h.state.map?.candidate, 'Card')
+  hold(3, hand('pinch', 0.21))
+  assert.equal(h.page.selection[0], h.card)
+  assert.equal(h.commits, 0)
+})

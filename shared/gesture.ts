@@ -103,10 +103,10 @@ export class Gesture {
       distance(hands) >= 0.08
     )
   }
-  private sample(spread: number) {
-    this.samples.push(spread)
+  private sample(value: number) {
+    this.samples.push(value)
     if (this.samples.length > 3) this.samples.shift()
-    return this.samples.length < 3 ? spread : [...this.samples].sort((a, b) => a - b)[1]
+    return this.samples.length < 3 ? value : [...this.samples].sort((a, b) => a - b)[1]
   }
   private anchor(hands: Hand[], t: number, layout: boolean, mode: Mode) {
     this.start = layout ? [{ ...hands[0], spread: this.stableSpread }] : hands
@@ -117,7 +117,12 @@ export class Gesture {
     this.progress = 0
     this.turn = this.offset.angle
     this.previous = hands[0].angle
-    this.samples = []
+    this.samples =
+      mode === 'size'
+        ? [this.offset.factor, this.offset.factor]
+        : mode === 'rotate'
+          ? [this.turn, this.turn]
+          : []
     this.hint = layout
       ? 'Измени расстояние между пальцами'
       : mode === 'move'
@@ -380,10 +385,14 @@ export class Gesture {
     } else if (mode === 'rotate') {
       this.turn += angleDelta(hand.angle - this.previous)
       this.previous = hand.angle
-      this.change.angle = Math.round(this.turn / step) * step
+      const turn = direct ? this.sample(this.turn) : this.turn
+      if (!direct || Math.abs(turn - this.change.angle) >= 1.25)
+        this.change.angle = Math.round(turn / step) * step
     } else if (two) {
       const ratio = (this.offset.factor * distance(hands)) / distance(this.start)
-      this.change.factor = 1 + (Math.round(((ratio - 1) * objectWidth) / step) * step) / objectWidth
+      const factor = direct ? this.sample(ratio) : ratio
+      if (!direct || Math.abs(factor - this.change.factor) >= Math.min(0.009, 2 / objectWidth))
+        this.change.factor = 1 + (Math.round(((factor - 1) * objectWidth) / step) * step) / objectWidth
     }
     return 'preview'
   }

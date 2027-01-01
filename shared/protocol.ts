@@ -1,4 +1,4 @@
-import { modes, poses, type Command, type State } from './types'
+import { modes, poses, type Command, type State, type PinchRange } from './types'
 export const PORT = 38471
 // Валидатор Desktop не принимает числовой хост в devAllowedDomains.
 export const PLUGIN_WS_URL = 'ws://localhost:' + PORT
@@ -12,6 +12,9 @@ const obj = (x: any): x is Obj => x !== null && typeof x === 'object' && !Array.
 const exact = (x: Obj, keys: string) => Object.keys(x).sort().join(' ') === keys.split(' ').sort().join(' ')
 const between = (n: unknown, min: number, max: number) => typeof n === 'number' && n >= min && n <= max
 const id = (n: number) => Number.isSafeInteger(n) && n > 0
+export function validRange(v: unknown): v is PinchRange {
+  return Array.isArray(v) && v.length === 2 && between(v[0], 0.18, 0.32) && between(v[1], 0.36, 0.5)
+}
 function frame(b: Obj) {
   return (
     exact(b, 'type hands time') &&
@@ -70,6 +73,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'hidden',
           'blur',
         ) ||
+        (b.type === 'calibration' && exact(b, 'type range') && validRange(b.range)) ||
         (b.type === 'moveSelection' &&
           exact(b, 'type token step') &&
           id(b.token) &&
@@ -82,6 +86,8 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'ui':
       return (
         b.type === 'state' &&
+        (b.range === undefined || validRange(b.range)) &&
+        (b.radiusOnly === undefined || typeof b.radiusOnly === 'boolean') &&
         (b.handsFree === undefined || typeof b.handsFree === 'boolean') &&
         options(b) &&
         ['active', 'ready', 'tracking'].every((k) => typeof b[k] === 'boolean') &&

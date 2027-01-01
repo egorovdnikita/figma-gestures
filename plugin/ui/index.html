@@ -28,7 +28,7 @@
     </header>
 
     <main>
-      <section class="controls">
+      <section class="controls" hidden>
         <div id="layer" class="row">
           <svg id="lock" viewBox="0 0 16 16" role="img" aria-label="Заблокировано" hidden>
             <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
@@ -41,14 +41,9 @@
           <span>Ладонь · обзор</span><span>Укажи и сожми · выбор</span>
           <span>Щипок · перенос</span><span>Два щипка · размер</span>
           <span>Палец вверх · копия</span><span>Щипок и ладонь · поворот</span>
-          <span class="zones">Два пальца слева · интервал, по центру · отступы, справа · радиус</span>
+          <span class="zones" id="zones"></span>
         </div>
-        <div class="stack">
-          <div id="groups" class="row" role="group" aria-label="Группа инструментов">
-            <button aria-pressed="false">Холст</button>
-            <button aria-pressed="false">Объект</button>
-            <button aria-pressed="true">Макет</button>
-          </div>
+        <div id="manual" class="stack" hidden>
           <div class="row">
             <select id="mode" aria-label="Инструмент">
               <option>Интервал</option>
@@ -70,7 +65,7 @@
         <p id="help"></p>
         <div id="moveGuide">
           <strong>Как переместить слой</strong>
-          <p>После калибровки покажи ладонь на 1 с. Укажи на слой и сделай щипок для выбора.</p>
+          <p>Включи камеру. Укажи на слой и сделай щипок для выбора. Следующим щипком двигай слой.</p>
           <div class="row">
             <div><canvas aria-hidden="true"></canvas>Щипок</div>
             <div><canvas aria-hidden="true"></canvas>Двигай кисть</div>
@@ -102,7 +97,8 @@
       </section>
       <div class="row" id="cameraBar" hidden>
         <button id="show">Показать камеру</button>
-        <button id="calibrate">Калибровка</button>
+        <button id="calibrate" hidden>Калибровка</button>
+        <button id="settings" hidden>Настройки</button>
       </div>
     </main>
 

@@ -4,7 +4,13 @@ import { receiver, encode } from '../shared/protocol'
 import type { Command, State } from '../shared/types'
 
 // Песочница с реальным JS плагина и управляемыми часами. Сеть и камера здесь не нужны.
-export async function host(clock: () => number) {
+export async function host(
+  clock: () => number,
+  clientStorage?: {
+    getAsync(key: string): Promise<unknown>
+    setAsync(key: string, value: unknown): Promise<void>
+  },
+) {
   const code = (
     await build({
       entryPoints: ['plugin/main/index.ts'],
@@ -56,6 +62,7 @@ export async function host(clock: () => number) {
     seq = 0,
     commits = 0
   const figma = {
+    clientStorage,
     currentPage: page,
     viewport: { zoom: 1, bounds: { x: 0, y: 0, width: 1000, height: 500 } },
     showUI: () => {},

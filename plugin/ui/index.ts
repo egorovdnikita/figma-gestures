@@ -4,7 +4,7 @@ import { Tracker, prompts } from '../../controller/tracking'
 import { handView } from '../../controller/visual'
 import { drawExamples } from '../../controller/examples'
 import type { Sample } from '../../shared/camera'
-import type { Axis, Mode, State } from '../../shared/types'
+import { modes, type Axis, type Mode, type State } from '../../shared/types'
 import { connection, send, type Session, type Issue } from './connection'
 import { diagram } from './diagram'
 import { metrics } from './metrics'
@@ -13,7 +13,6 @@ const get = (id: string) => document.getElementById(id)!
 const button = (id: string) => get(id) as HTMLButtonElement
 const select = (id: string) => get(id) as HTMLSelectElement
 const measure = metrics(get('status'))
-const groups = [...get('groups').querySelectorAll('button')]
 const names: Record<Mode, string> = {
   browse: 'Обзор',
   select: 'Выбор',
@@ -25,12 +24,7 @@ const names: Record<Mode, string> = {
   padding: 'Отступы',
   radius: 'Радиус',
 }
-const tools: Mode[][] = [
-  ['browse', 'select'],
-  ['move', 'size', 'rotate', 'copy'],
-  ['gap', 'padding', 'radius'],
-]
-const lastMode = tools.map((group) => group[0])
+select('mode').replaceChildren(...modes.map((id) => new Option(names[id], id)))
 const steps = { ...defaultSteps }
 const startHold = new Hold()
 const videoHold = new Hold()
@@ -63,9 +57,8 @@ const types: Record<string, string> = {
 }
 let axis: Axis = 'all'
 let state: State | undefined
-// После паузы запуск возвращает тот же способ управления. Выбор инструмента
-// в списке явно переключает следующий запуск на ручной режим.
 let autoStart = true
+let startOnReady = false
 let gripHint = ''
 let gripCount = ''
 let session: Session = { stage: 'connecting' }
@@ -114,7 +107,6 @@ const errors: Record<Issue, [string, string]> = {
   trust: ['Не удалось проверить подключение', 'Обнови локальную установку Gesture Controls.'],
 }
 let requested = false
-let calibratedOnce = false
 let tracker = new Tracker()
 const view = handView(get('hands') as HTMLCanvasElement)
 const image = get('video') as HTMLImageElement
@@ -136,7 +128,9 @@ function camera() {
   }
   link.show(show)
   get('cameraBar').hidden = !ready
-  get('calibrate').hidden = !!state?.active
+  get('calibrate').hidden = autoStart || !!state?.active
+  get('settings').hidden = !!state?.active
+  text('settings', autoStart ? 'Настройки' : 'К жестам')
   text('show', show ? 'Скрыть камеру' : 'Показать камеру')
   get('calibration').hidden = !calibrating
 }
@@ -206,10 +200,7 @@ function sample(s: Sample) {
       instruction()
       return
     }
-    if (!calibratedOnce) {
-      calibratedOnce = true
-      send({ type: 'mode', mode: 'move', step: steps.move, axis: 'all' })
-    }
+    send({ type: 'calibration', range: tracker.calibration.pinchRange })
     link.calibrated()
     return
   }
@@ -232,8 +223,8 @@ function sample(s: Sample) {
     link.disconnect()
     return
   }
-  const palm = focused && !state.active && hands.length === 1 && hands[0].pose === 'open'
-  if (startHold.check(palm ? String(hands[0].id) : '', now, 1000)) {
+  const palm = focused && autoStart && !state.active && hands.length === 1 && hands[0].pose === 'open'
+  if (startHold.check(palm ? String(hands[0].id) : '', now, 450)) {
     send({ type: 'handsFree' })
     return
   }
@@ -258,8 +249,7 @@ function controls({
   axis: selectedAxis,
   target,
 }: Pick<State, 'mode' | 'step' | 'axis' | 'target'>) {
-  const label =
-    target.name || (state?.handsFree ? 'Укажи на слой для выбора' : 'Выбери объект или включи навигацию')
+  const label = target.name || (autoStart ? 'Укажи на слой для выбора' : 'Выбери объект или включи навигацию')
   text('target', label)
   get('target').title = label
   text('layerType', types[target.type] || (target.type ? 'Слой' : ''))
@@ -267,19 +257,17 @@ function controls({
   const key = [mode, step, selectedAxis].join(',')
   if (key === controlsKey) return
   controlsKey = key
-  const index = tools.findIndex((group) => group.includes(mode))
-  groups.forEach((item, i) => item.setAttribute('aria-pressed', String(i === index)))
-  lastMode[index] = mode
-  steps[mode] = step
-  if (mode === 'padding') axis = selectedAxis
-  select('mode').replaceChildren(...tools[index].map((id) => new Option(names[id], id)))
+  if (!autoStart) {
+    steps[mode] = step
+    if (mode === 'padding') axis = selectedAxis
+  }
   select('mode').value = mode
   const unit = mode === 'rotate' ? '°' : ' px'
   select('step').replaceChildren(
     ...(mode === 'rotate' ? [1, 15] : [1, 2, 4, 8]).map((n) => new Option('Шаг ' + n + unit, String(n))),
   )
   select('step').value = String(step)
-  select('step').hidden = index === 0 || mode === 'copy'
+  select('step').hidden = mode === 'browse' || mode === 'select' || mode === 'copy'
   select('axis').hidden = mode !== 'padding'
   select('axis').value = axis
   document.body.classList.toggle('pad', mode === 'padding')
@@ -288,7 +276,7 @@ function controls({
 }
 
 function moveShortcut(s: State) {
-  const action = !s.preview && s.ready ? s.moveAction : undefined
+  const action = !autoStart && !s.preview && s.ready ? s.moveAction : undefined
   const move = button('moveSelection')
   const label = action ? 'Переместить ' + action.name : ''
   text('moveSelection', label)
@@ -302,6 +290,12 @@ function moveShortcut(s: State) {
 
 function readout(s: State) {
   const { active, target, mode, preview, map, tx, tracking, notice } = s
+  text(
+    'zones',
+    s.radiusOnly
+      ? 'Два пальца · радиус. Своди или разводи их в любой части кадра.'
+      : 'Два пальца слева · интервал, по центру · отступы, справа · радиус',
+  )
   const progress = offHold.progress || startHold.progress || videoHold.progress || s.progress
   // Убираем мерцание заголовка на одиночном пустом кадре. Кнопка и
   // запись зависят от фактического tracking и блокируются сразу.
@@ -374,8 +368,8 @@ function readout(s: State) {
     (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
     (videoHold.progress ? 'Держи жест для переключения видео' : '') ||
     notice ||
-    (!active && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
-    (!active ? 'Для автоуправления покажи ладонь на 1 с' : '') ||
+    (!active && autoStart && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
+    (!active && autoStart ? 'Для продолжения покажи ладонь на полсекунды' : '') ||
     (s.handsFree && !tracking ? 'Покажи ладонь для обзора или укажи на слой' : '') ||
     (s.handsFree && (!preview || (mode === 'rotate' && !preview.changed)) && !target.reason && gripHint) ||
     (s.handsFree ? s.hint : '') ||
@@ -397,12 +391,12 @@ function readout(s: State) {
   get('summaryValue').classList.toggle('dense', summary.length > 27 && summary !== map?.candidate)
   text('summaryValue', summary)
   get('summaryValue').title = value || hint
-  get('parent').hidden = !selecting || !map?.parent
+  get('parent').hidden = autoStart || !selecting || !map?.parent
   get('progress').hidden = !progress
   get('progress').setAttribute('aria-valuenow', String(Math.round(progress * 100)))
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
   if (!compact) diagram(s)
-  text('toggle', active ? 'Пауза' : autoStart ? 'Начать авто' : 'Начать')
+  text('toggle', active ? 'Пауза' : autoStart ? 'Продолжить' : 'Начать')
   if (s.handsFree && ['browse', 'move', 'rotate', 'size'].includes(mode)) text('layerType', gripCount)
   else if (requested && !compact) text('layerType', names[mode])
   button('toggle').disabled = !active && !autoStart && !!target.reason
@@ -418,8 +412,9 @@ function readout(s: State) {
 function render() {
   const ready = session.stage === 'ready' && !!state?.ready
   document.body.classList.toggle('ready', ready)
-  document.body.classList.toggle('hands-free', !!state?.handsFree)
-  get('automatic').hidden = !state?.handsFree
+  document.body.classList.toggle('hands-free', autoStart)
+  get('automatic').hidden = !autoStart
+  get('manual').hidden = autoStart
   get('pair').hidden = get('pairActions').hidden = ready
   document.querySelector<HTMLElement>('.controls')!.hidden = !ready
   camera()
@@ -443,6 +438,8 @@ function render() {
 const link = connection(
   (next) => {
     session = next
+    if (next.stage === 'offline' || next.stage === 'standby') startOnReady = false
+    if (next.stage === 'request') startOnReady = true
     if (next.stage === 'calibration' || next.stage === 'offline') {
       autoStart = true
       gripHint = ''
@@ -460,7 +457,13 @@ const link = connection(
     render()
   },
   (next) => {
+    const firstReady = next.ready && !state?.ready
     state = next
+    if (firstReady && session.stage === 'ready') {
+      if (!tracker.calibration.ready) tracker.calibration.useRange(next.range)
+      if (startOnReady && !document.hidden && document.hasFocus()) send({ type: 'handsFree' })
+      startOnReady = false
+    }
     if (next.handsFree) autoStart = true
     if (pending !== next.tx) pending = undefined
     render()
@@ -474,11 +477,14 @@ function setTool(mode: Mode, step = steps[mode]) {
   send({ type: 'mode', mode, step, axis: mode === 'padding' ? axis : 'all' })
 }
 
-groups.forEach((item, index) => {
-  item.onclick = () => {
-    if (item.getAttribute('aria-pressed') !== 'true') setTool(lastMode[index])
-  }
-})
+button('settings').onclick = () => {
+  if (!state || state.active) return
+  requested = false
+  startHold.reset()
+  if (autoStart) setTool(state.mode)
+  else autoStart = true
+  render()
+}
 select('mode').onchange = () => setTool(select('mode').value as Mode)
 select('step').onchange = () => setTool(select('mode').value as Mode, Number(select('step').value))
 select('axis').onchange = () => {

@@ -130,7 +130,8 @@ export function connection(
         if (m === 'running' && (stage === 'request' || stage === 'permission')) {
           lastFrame = performance.now()
           send({ type: 'paired' })
-          update('calibration')
+          send({ type: 'ready' })
+          update('ready')
           return
         }
         if (typeof m === 'string' || (stage !== 'calibration' && stage !== 'ready')) return fail('version')
