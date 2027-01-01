@@ -1,3 +1,4 @@
+import { Hold } from './handsFree'
 import type { Change, Frame, Hand, Mode } from './types'
 
 export const initial = (): Change => ({ dx: 0, dy: 0, factor: 1, angle: 0, delta: 0 })
@@ -40,6 +41,8 @@ export class Gesture {
   private lastPose = ''
   private frozen = false
   private stableSpread = 0
+  private readonly stepHold = new Hold()
+  private stepLocked = false
   private samples: number[] = []
   private offset = initial()
   private lastMatch = 0
@@ -53,6 +56,8 @@ export class Gesture {
   private motion: Hand[] = []
   private position = { x: 0, y: 0 }
   reset(wait = false) {
+    this.stepHold.reset()
+    this.stepLocked = false
     this.releaseAt = undefined
     this.phase = wait ? 'wait' : 'idle'
     this.progress = 0
@@ -72,9 +77,11 @@ export class Gesture {
     this.held = this.lastPose
   }
   interruptRelease() {
+    this.stepHold.reset()
     this.releaseAt = undefined
   }
   lost() {
+    this.stepHold.reset()
     this.releaseAt = undefined
     this.confirm = ''
     this.progress = 0
@@ -108,7 +115,7 @@ export class Gesture {
     if (this.samples.length > 3) this.samples.shift()
     return this.samples.length < 3 ? value : [...this.samples].sort((a, b) => a - b)[1]
   }
-  private anchor(hands: Hand[], t: number, layout: boolean, mode: Mode) {
+  private anchor(hands: Hand[], t: number, layout: boolean, mode: Mode, direct: boolean, step: number) {
     this.start = layout ? [{ ...hands[0], spread: this.stableSpread }] : hands
     this.motion = []
     this.position = { x: hands[0].x, y: hands[0].y }
@@ -123,6 +130,13 @@ export class Gesture {
         : mode === 'rotate'
           ? [this.turn, this.turn]
           : []
+    if (layout && direct) {
+      this.stepHold.reset()
+      this.stepLocked = false
+      this.samples = [this.stableSpread, this.stableSpread]
+      this.adjustLayout(this.stableSpread, step, t)
+      return
+    }
     this.hint = layout
       ? 'Измени расстояние между пальцами'
       : mode === 'move'
@@ -130,6 +144,24 @@ export class Gesture {
           ? 'Точная настройка. Сдвиг в 4 раза меньше'
           : 'Двигай кисть. Отпусти щипок для проверки'
         : 'Измени положение и отпусти щипок'
+  }
+  // Расстояние измеряется в долях ширины ладони. Амплитуда движения
+  // выбирает только направление. Повтор возможен после возврата в центр.
+  private adjustLayout(spread: number, step: number, t: number) {
+    const offset = spread - this.start[0].spread
+    if (this.stepLocked) {
+      if (this.stepHold.check(Math.abs(offset) <= 0.055 ? 'center' : '', t, 120)) this.stepLocked = false
+    } else {
+      const direction = Math.abs(offset) >= 0.1 - 1e-9 ? Math.sign(offset) : 0
+      if (this.stepHold.check(direction ? String(direction) : '', t, 140)) {
+        this.change.delta += direction * step
+        this.stepLocked = true
+      }
+    }
+    this.progress = this.stepHold.progress
+    this.hint = this.stepLocked
+      ? 'Раскрой ладонь для записи. Для повтора верни пальцы назад'
+      : `Разведи пальцы +${step} px · Сведи −${step} px`
   }
   private reviewHint(mode: Mode) {
     if (this.confirmed) return 'Жест принят. Нажми «Применить»'
@@ -223,7 +255,7 @@ export class Gesture {
       this.recoveringAt = undefined
       if (this.phase !== 'review') {
         this.phase = 'drag'
-        this.anchor(hands, t, layout, mode)
+        this.anchor(hands, t, layout, mode, direct, step)
         return 'preview'
       }
       if (mode !== 'move' || !match) {
@@ -243,7 +275,7 @@ export class Gesture {
             this.phase = 'drag'
             this.regripAt = undefined
             this.fine = true
-            this.anchor(hands, t, layout, mode)
+            this.anchor(hands, t, layout, mode, direct, step)
           }
           return 'regrip'
         }
@@ -295,6 +327,11 @@ export class Gesture {
     // В автоматическом режиме отпускание должно быть видно. Отсутствие руки,
     // кулак и неопределённая поза никогда не означают запись.
     if (direct && this.phase === 'drag' && !match) {
+      if (layout) {
+        this.stepHold.reset()
+        this.progress = 0
+        this.samples = []
+      }
       const released = hands.some(
         (h) => h.pose === 'open' || h.pose === 'point' || (!layout && mode !== 'copy' && h.pose === 'two'),
       )
@@ -359,13 +396,17 @@ export class Gesture {
         return
       }
       this.phase = 'drag'
-      this.anchor(hands, t, layout, mode)
+      this.anchor(hands, t, layout, mode, direct, step)
       if (mode === 'copy' && !direct) this.review(mode)
       return 'capture'
     }
     const base = this.start[0]
     if (layout) {
       const spread = this.sample(hand.spread)
+      if (direct) {
+        this.adjustLayout(spread, step, t)
+        return 'preview'
+      }
       const delta =
         spreadSteps(spread - base.spread + (0.12 * this.offset.delta) / step, this.change.delta / step) * step
       if (this.change.delta !== delta || Math.abs(spread - this.stableSpread) > 0.035) {
@@ -373,12 +414,8 @@ export class Gesture {
         this.moved = t
         this.stableSpread = spread
       }
-      this.hint = delta
-        ? direct
-          ? 'Раскрой ладонь для записи'
-          : 'Замри на полсекунды'
-        : 'Измени расстояние между пальцами'
-      this.progress = delta && !direct ? Math.min(1, (t - this.moved) / 450) : 0
+      this.hint = delta ? 'Замри на полсекунды' : 'Измени расстояние между пальцами'
+      this.progress = delta ? Math.min(1, (t - this.moved) / 450) : 0
       if (this.progress === 1) this.review(mode)
     } else if (mode === 'move') {
       this.move(hand, width, height, step)

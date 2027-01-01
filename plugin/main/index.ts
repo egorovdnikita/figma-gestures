@@ -12,6 +12,7 @@ import {
   isCurrent,
   type Snapshot,
 } from './document'
+import { addDelta } from './geometry'
 import { Canvas } from './canvas'
 
 figma.showUI(__html__, { width: 328, height: 480, themeColors: true })
@@ -370,6 +371,7 @@ function frame(m: Frame) {
   }
   const b = figma.viewport.bounds
   const scale = fine ? 0.25 : 1
+  const previousDelta = gesture.change.delta
   const kind = gesture.update(
     m,
     state.mode,
@@ -402,17 +404,23 @@ function frame(m: Frame) {
     notice()
   }
   if (snap && (kind === 'preview' || kind === 'capture')) {
+    // На границе диапазона следующий шаг отсчитывается от видимого
+    // значения. Лишние попытки уменьшить нулевой интервал не копятся.
+    if (state.handsFree && previousDelta !== gesture.change.delta && snap.values.length) {
+      const { width, height } = snap.target.box
+      const upper = snap.mode === 'radius' ? Math.min(width, height) / 2 : Infinity
+      const values = addDelta(snap.values, gesture.change.delta, upper)
+      gesture.change.delta = values[0] - snap.values[0]
+    }
     const next = preview(snap, gesture.change)
     state.preview = next
-    if (state.handsFree && !moving && gesture.phase === 'drag') {
+    if (state.handsFree && !moving && gesture.phase === 'drag' && !snap.values.length) {
       gesture.hint =
         state.mode === 'copy'
           ? 'Опусти большой палец и раскрой ладонь для копии'
-          : ['gap', 'padding', 'radius'].includes(state.mode)
-            ? 'Меняй расстояние пальцами. Раскрой ладонь для записи'
-            : state.mode === 'rotate'
-              ? 'Поверни кисть. Отпусти щипок для записи'
-              : 'Разведи кисти. Отпусти щипки для записи'
+          : state.mode === 'rotate'
+            ? 'Поверни кисть. Отпусти щипок для записи'
+            : 'Разведи кисти. Отпусти щипки для записи'
     }
     if (moving && next.box) {
       moving.update(next.box)

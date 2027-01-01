@@ -533,3 +533,33 @@ test('Подсказка называет сторону зеркального 
     assert.equal(secondPinchHint(tracker.update(input, 1280, 720, 80)), '')
   }
 })
+
+test('Точность. От 21 точки до шага ±4 px при 20 и 30 кадрах/с без калибровки', async () => {
+  const { Gesture } = await import('../shared/gesture')
+  for (const fps of [20, 30]) {
+    for (const sign of [-1, 1]) {
+      const tracker = new Tracker()
+      const gesture = new Gesture()
+      let frame = 0
+      const feed = (n: number, shift: number, open = false) => {
+        for (let i = 0; i < n; i++) {
+          const input = hand()
+          if (!open) fold(input, 16, 20)
+          // Имитируем широкое движение и дрожание на 3 пикселя в кадре 1280 × 720.
+          input.points[8].x += (shift + (i % 2 ? 3 : -3)) / 1280
+          const time = Math.round((++frame * 1000) / fps)
+          const { hand: observation } = detect(tracker, input, time)
+          gesture.update({ hands: [observation], time }, 'padding', 4, 1280, 720, 160, true)
+        }
+      }
+      feed(fps, 30)
+      assert.equal(gesture.change.delta, 0)
+      feed(fps * 2, 30 + sign * 34)
+      assert.equal(gesture.change.delta, sign * 4)
+      feed(2, 30 - sign * 28)
+      feed(Math.ceil(fps * 0.3), 0, true)
+      assert.equal(gesture.phase, 'review')
+      assert.equal(gesture.change.delta, sign * 4)
+    }
+  }
+})
