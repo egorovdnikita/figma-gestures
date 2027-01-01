@@ -1,38 +1,11 @@
 import { colors, letters, keyTools, menus, titles, type Item, type Palette } from '../../shared/commands'
 import type { State } from '../../shared/types'
+import { keyLabel } from './feedback'
+import { menuIcon } from './menuIcons'
 
 const el = (id: string) => document.getElementById(id)!
 const grid = el('choices')
 const surface = el('drawing') as HTMLCanvasElement
-const cursor = el('finger')
-const symbols: Partial<Record<Item, string>> = {
-  frame: '⌗',
-  rect: '▭',
-  ellipse: '○',
-  triangle: '△',
-  star: '☆',
-  text: 'T',
-  fill: '●',
-  layers: '▤',
-  canvas: '⤢',
-  front: '↑↑',
-  forward: '↑',
-  rear: '↓↓',
-  backward: '↓',
-  parent: '↰',
-  clear: '×',
-  rename: 'Aa',
-  edit: 'T',
-  back: '←',
-  actual: '1:1',
-  fit: '⤢',
-  focus: '⌖',
-  out: '−',
-  in: '+',
-  undo: '↶',
-  prev: '←',
-  next: '→',
-}
 let last = ''
 function place(p: Palette, map: NonNullable<State['map']>) {
   const c = surface.getContext('2d')!
@@ -104,25 +77,38 @@ export function paletteView(p: Palette, s: State) {
   const drawing = p.phase === 'place' || p.phase === 'drag'
   const confirm = p.phase === 'confirm'
   const label = p.tool ? titles[p.tool] : p.menu === 'main' ? 'Инструменты' : titles[p.menu]
-  const selected = p.index === undefined ? '' : titles[menus[p.menu][p.index]]
-  el('commandTitle').textContent = typing
-    ? p.content || 'Введи текст'
-    : drawing
-      ? label
-      : confirm
-        ? label
-        : p.menu === 'main'
-          ? 'Создать слой'
-          : label
-  el('commandValue').textContent = typing
-    ? String((p.content || '').length) + '/512'
+  const title = el('commandTitle')
+  const content = p.content || ''
+  const name = typing
+    ? content || (p.tool === 'rename' ? 'Новое имя слоя' : 'Введи текст')
+    : confirm
+      ? p.content && s.target.name
+        ? s.target.name
+        : 'Подтверждение'
+      : label
+  el('commandBar').classList.toggle('typing', typing)
+  title.classList.toggle('empty', typing && !content)
+  const value = typing
+    ? content.length + ' / 512'
     : p.draft && p.tool !== 'text'
       ? p.draft.width + ' × ' + p.draft.height + ' px'
-      : drawing
-        ? 'На странице'
-        : confirm
-          ? 'Кулак — отмена'
-          : selected || 'Кулак — выход'
+      : drawing || confirm
+        ? 'Кулак — отмена'
+        : 'Кулак — выход'
+  const info = el('commandValue')
+  if (info.textContent !== value) info.textContent = value
+  // Сначала обновляем счётчик, чтобы учесть его ширину при прокрутке.
+  if (title.textContent !== name) {
+    title.textContent = name
+    if (typing) title.scrollLeft = title.scrollWidth
+  }
+  const preview = el('keyPreview')
+  preview.hidden = !typing || p.index === undefined || p.index >= 35
+  if (!preview.hidden) {
+    const key = keyLabel(p, p.index!)
+    if (preview.textContent !== key) preview.textContent = key
+    preview.classList.toggle('armed', !!p.armed)
+  }
   surface.hidden = !drawing
   grid.hidden = drawing || confirm
   el('confirmation').hidden = !confirm
@@ -134,7 +120,6 @@ export function paletteView(p: Palette, s: State) {
     el('swatch').style.background = colors[p.tool as keyof typeof colors] || ''
   }
   if (drawing && s.map) place(p, s.map)
-  cursor.hidden = !p.cursor || grid.hidden
   if (grid.hidden) return
   const key = [p.menu, p.phase, p.keyboard, p.upper].join('/')
   if (key !== last) {
@@ -145,16 +130,7 @@ export function paletteView(p: Palette, s: State) {
       ...items.map((key, i) => {
         const item = document.createElement('div')
         if (typing) {
-          item.textContent =
-            i === 37 && p.keyboard === 'num'
-              ? 'АБВ'
-              : i === 36
-                ? p.keyboard === 'ru'
-                  ? 'EN'
-                  : 'РУ'
-                : i < 35 && p.upper
-                  ? key.toUpperCase()
-                  : key
+          item.textContent = keyLabel(p, i)
           if (i >= 35) item.className = 'keyTool'
         } else {
           const mark = document.createElement('b')
@@ -162,7 +138,8 @@ export function paletteView(p: Palette, s: State) {
           if (tool in colors) {
             mark.className = 'paint'
             mark.style.background = colors[tool as keyof typeof colors]
-          } else mark.textContent = symbols[tool] || ''
+          } else mark.append(menuIcon(tool))
+          if (p.menu === 'main' && i >= 6) item.className = 'sectionLink'
           const title = document.createElement('span')
           title.textContent = titles[tool]
           item.append(mark, title)
@@ -171,9 +148,7 @@ export function paletteView(p: Palette, s: State) {
       }),
     )
   }
+  grid.classList.toggle('armed', !!p.armed && !(typing && p.index === 41 && !content.trim()))
+  grid.classList.toggle('upper', !!p.upper)
   for (let i = 0; i < grid.children.length; i++) grid.children[i].classList.toggle('chosen', i === p.index)
-  if (p.cursor) {
-    cursor.style.left = p.cursor.x * 100 + '%'
-    cursor.style.top = p.cursor.y * 100 + '%'
-  }
 }

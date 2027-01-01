@@ -1,0 +1,58 @@
+import { keyTools, letters, menus, titles, type Palette } from '../../shared/commands'
+import { pointingArea } from '../../controller/tracking'
+import { fit } from '../../controller/visual'
+import type { Example } from '../../controller/examples'
+
+// Сетка размечена в координатах кадра, а не растянутого окна камеры.
+export function reachBox(width: number, height: number) {
+  const map = fit(1600, 900, width, height)
+  const a = map(pointingArea)
+  const b = map({ x: pointingArea.x + pointingArea.width, y: pointingArea.y + pointingArea.height })
+  return { left: a.x / 16, top: a.y / 9, width: (b.x - a.x) / 16, height: (b.y - a.y) / 9 }
+}
+
+export function keyLabel(p: Palette, i: number) {
+  const layout = p.keyboard || 'ru'
+  if (i === 36) return layout === 'ru' ? 'EN' : 'РУ'
+  if (i === 37 && layout === 'num') return 'АБВ'
+  if (i >= 35) return keyTools[i - 35]
+  const letter = letters[layout][i]
+  return p.upper ? letter.toUpperCase() : letter
+}
+
+type Prompt = [Example, string, string]
+export function menuCue(p: Palette, hands: number): Prompt {
+  if (!hands) return ['point', 'Верни руку в кадр', 'Вытяни указательный палец, чтобы продолжить']
+  if (hands > 1) return ['point', 'Оставь одну руку', 'Убери ладонь и вытяни указательный палец']
+  if (p.phase === 'confirm')
+    return p.tool === 'undo'
+      ? ['open', 'Отменить последнюю правку?', 'Удержи открытую ладонь 0,7 с']
+      : ['open', 'Раскрой ладонь', 'Команда выполнится один раз']
+  if (p.phase === 'drag')
+    return [
+      'open',
+      'Раскрой ладонь для создания',
+      p.tool === 'text' ? 'Веди щипок, чтобы сдвинуть текст' : 'Тяни щипок, чтобы изменить размер',
+    ]
+  if (p.phase === 'place')
+    return p.armed
+      ? [
+          'pinch',
+          'Сделай щипок',
+          p.tool === 'text' ? 'Текст появится на месте крестика' : 'Потяни по диагонали, чтобы задать размер',
+        ]
+      : ['point', 'Укажи место на холсте', 'Перемести крестик указательным пальцем']
+  if (p.phase === 'type') {
+    if ((p.index === 41 || (p.index === undefined && p.hint === 'Сначала введи текст')) && !p.content?.trim())
+      return ['point', 'Сначала введи текст', 'Укажи на букву и сделай щипок']
+    if (p.armed && p.index !== undefined) {
+      const label = keyLabel(p, p.index)
+      const action = p.index < 35 ? 'Ввести «' + label + '»' : label
+      return ['pinch', action, 'Сделай щипок, затем вытяни палец']
+    }
+    return ['point', 'Укажи на клавишу', 'Когда она станет синей, сделай щипок']
+  }
+  if (p.armed && p.index !== undefined)
+    return ['pinch', titles[menus[p.menu][p.index]], 'Сделай щипок, чтобы выбрать']
+  return ['point', 'Выбери команду', 'Веди кончик пальца внутри рамки']
+}

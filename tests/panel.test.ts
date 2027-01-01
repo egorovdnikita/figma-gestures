@@ -195,3 +195,51 @@ test('Пропавшая у края рука не может одновреме
   for (const ids of [[1], [0], [2, 3], [], ['2'], '2']) assert.equal(read({ ...body, edgeIds: ids }), null)
   assert.equal(read({ ...body, hands: [], edgeIds: [2, 2] }), null)
 })
+
+test('Рамка указателя совпадает с рабочей областью трекера при разных пропорциях камеры', async () => {
+  const { reachBox } = await import('../plugin/ui/feedback')
+  const { fit } = await import('../controller/visual')
+  const { pointingArea: area } = await import('../controller/tracking')
+  for (const [width, height] of [
+    [1280, 720],
+    [960, 720],
+    [720, 1280],
+    [1920, 810],
+  ]) {
+    const box = reachBox(width, height)
+    const project = fit(416, 234, width, height)
+    for (const [x, y] of [
+      [0, 0],
+      [1, 1],
+      [0.5, 0.5],
+    ]) {
+      const tip = project({ x: area.x + x * area.width, y: area.y + y * area.height })
+      assert.ok(Math.abs(tip.x - (box.left + box.width * x) * 4.16) < 1e-6)
+      assert.ok(Math.abs(tip.y - (box.top + box.height * y) * 2.34) < 1e-6)
+    }
+  }
+})
+
+test('Подсказка повторяет клавишу и предлагает щипок только при готовности', async () => {
+  const { keyLabel, menuCue } = await import('../plugin/ui/feedback')
+  const { letters } = await import('../shared/commands')
+  for (const keyboard of ['ru', 'en', 'num'] as const) {
+    for (const upper of [false, true]) {
+      const p = { menu: 'main' as const, keyboard, upper, phase: 'type' as const, hint: '', progress: 0 }
+      for (let index = 0; index < 35; index++) {
+        const label = keyLabel(p, index)
+        assert.equal(label, upper ? letters[keyboard][index].toUpperCase() : letters[keyboard][index])
+        assert.equal(menuCue({ ...p, index }, 1)[0], 'point')
+        const focused = { ...p, index, armed: true as const }
+        assert.equal(menuCue(focused, 1)[0], 'pinch')
+        assert.ok(menuCue(focused, 1)[1].includes(label))
+        for (const count of [0, 2]) assert.equal(menuCue(focused, count)[0], 'point')
+      }
+      assert.equal(keyLabel(p, 36), keyboard === 'ru' ? 'EN' : 'РУ')
+      assert.equal(keyLabel(p, 37), keyboard === 'num' ? 'АБВ' : '123')
+      const done = { ...p, index: 41, armed: true as const }
+      assert.equal(menuCue(done, 1)[0], 'point')
+      assert.equal(menuCue({ ...done, content: 'да' }, 1)[1], 'Готово')
+    }
+  }
+})

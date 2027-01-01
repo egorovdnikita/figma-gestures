@@ -38,6 +38,7 @@ export class PaletteGesture {
     this.release.reset()
     this.point = undefined
     this.samples = []
+    this.view.armed = undefined
     this.view.progress = 0
     this.view.index = this.view.cursor = undefined
     if (this.view.phase === 'drag' || this.view.phase === 'confirm') {
@@ -146,6 +147,7 @@ export class PaletteGesture {
   }
   update({ hands, time }: Frame): Choice | 'cancel' | undefined {
     const v = this.view
+    v.armed = undefined
     if (this.lastInput && time - this.lastInput > 200) this.lost()
     this.lastInput = time
     if (hands.length !== 1) {
@@ -157,6 +159,7 @@ export class PaletteGesture {
       if (v.phase === 'drag' || v.phase === 'confirm') this.lost()
       this.release.reset()
       this.point = undefined
+      v.cursor = v.index = undefined
       if (this.hold.check('exit' + h.id, time, 320)) return 'cancel'
       v.progress = this.hold.progress
       return
@@ -213,6 +216,7 @@ export class PaletteGesture {
       if (this.point?.index !== index) this.point = undefined
       if (this.point || this.hold.check('aim' + h.id + '/' + index, time, 100)) {
         this.point = { id: h.id, at: time, index, cursor: p }
+        v.armed = true
         v.progress = 0
       } else v.progress = this.hold.progress
       return
@@ -224,5 +228,6 @@ export class PaletteGesture {
       return
     }
     if (h.pose !== 'other' || !this.point || time - this.point.at > 200) this.lost()
+    else if (this.point.id === h.id) v.armed = true
   }
 }

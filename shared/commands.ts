@@ -67,6 +67,7 @@ export type Palette = {
   menu: Menu
   cursor?: { x: number; y: number }
   index?: number
+  armed?: true
   tool?: Item
   keyboard?: Keyboard
   upper?: boolean

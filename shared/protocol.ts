@@ -72,7 +72,10 @@ function validPalette(p: Obj) {
     typeof p.hint === 'string' &&
     between(p.progress, 0, 1) &&
     (p.tool === undefined || Object.keys(titles).includes(p.tool)) &&
-    (p.index === undefined || (Number.isInteger(p.index) && between(p.index, 0, 41))) &&
+    (p.armed === undefined ||
+      (p.armed === true && p.cursor !== undefined && ['menu', 'type', 'place'].includes(p.phase))) &&
+    (p.index === undefined ||
+      (Number.isInteger(p.index) && between(p.index, 0, p.phase === 'type' ? 41 : 8))) &&
     (p.cursor === undefined || (obj(p.cursor) && between(p.cursor.x, 0, 1) && between(p.cursor.y, 0, 1))) &&
     (p.draft === undefined || box(p.draft)) &&
     (p.keyboard === undefined || Object.keys(letters).includes(p.keyboard)) &&

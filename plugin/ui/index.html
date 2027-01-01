@@ -30,6 +30,7 @@
     <main>
       <section id="stageView">
         <div id="camera">
+          <div id="reach" hidden aria-hidden="true"><i hidden></i></div>
           <canvas id="hands" width="832" height="468" aria-label="Зеркальная схема кистей"></canvas>
           <canvas id="demo" aria-hidden="true" hidden></canvas>
           <span id="cameraInfo"></span>
@@ -46,6 +47,7 @@
       <section id="pair" class="stack">
         <strong id="pairTitle">Управление жестами</strong>
         <p id="help"></p>
+        <span id="privacy" hidden>Видео остаётся на Mac. Закроешь плагин — камера выключится.</span>
       </section>
       <section id="calibration" class="stack" hidden>
         <div class="row"><strong id="stage"></strong><button id="reset">Начать заново</button></div>
@@ -60,14 +62,14 @@
           <strong id="cue"></strong>
           <p id="hint"></p>
         </div>
+        <div id="keyPreview" hidden aria-hidden="true"></div>
       </section>
       <section id="palette" hidden>
-        <div class="row">
+        <div class="row" id="commandBar">
           <strong id="commandTitle" class="truncate"></strong><span id="commandValue"></span>
         </div>
         <div id="commandBoard">
           <div id="choices"></div>
-          <i id="finger" hidden></i>
           <canvas id="drawing" width="832" height="440" hidden></canvas>
           <div id="confirmation" hidden>
             <i id="swatch" hidden></i><strong id="confirmChoice"></strong><span id="confirmValue"></span>

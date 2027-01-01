@@ -8,6 +8,7 @@ import { modes, type Axis, type Mode, type State } from '../../shared/types'
 import { connection, send, type Session, type Issue } from './connection'
 import { diagram } from './diagram'
 import { paletteView } from './palette'
+import { menuCue, reachBox } from './feedback'
 import { titles } from '../../shared/commands'
 import { metrics } from './metrics'
 
@@ -124,10 +125,45 @@ function clearView() {
   delete get('camera').dataset.edge
   get('dial').hidden = true
   view.clear()
+  reach.hidden = true
   get('noHand').hidden = get('hands').hidden
-  text('emptyLabel', 'Рук в кадре нет')
+  text('emptyLabel', 'Покажи руку в кадре')
   text('cameraInfo', '')
 }
+const reach = get('reach')
+let frameRatio = 0
+function positionReach(width: number, height: number) {
+  if (frameRatio === width / height) return
+  frameRatio = width / height
+  const box = reachBox(width, height)
+  for (const [key, value] of Object.entries(box)) reach.style.setProperty(key, value + '%')
+}
+positionReach(16, 9)
+
+function showReach(s?: State) {
+  const p = s?.palette
+  const keys = p?.phase === 'type'
+  const tiles = p?.phase === 'menu'
+  reach.hidden =
+    !s?.active ||
+    !handCount ||
+    tracker.overlap ||
+    !(p ? keys || tiles || p.phase === 'place' : s.mode === 'select')
+  if (reach.hidden) return
+  const cols = keys ? 7 : tiles ? 3 : 1
+  const rows = keys ? 6 : cols
+  reach.style.setProperty('--cols', String(cols))
+  reach.style.setProperty('--rows', String(rows))
+  const marker = reach.firstElementChild as HTMLElement
+  const index = p?.index
+  marker.hidden = index === undefined || handCount !== 1
+  if (!marker.hidden && index !== undefined) {
+    marker.style.transform =
+      'translate(' + (index % cols) * 100 + '%, ' + Math.floor(index / cols) * 100 + '%)'
+    marker.classList.toggle('armed', !!p?.armed)
+  }
+}
+
 function camera() {
   const calibrating = session.stage === 'calibration'
   const ready = session.stage === 'ready' && !!state?.ready
@@ -149,8 +185,15 @@ function camera() {
     dial.classList.toggle('left', state?.mode === 'radius')
     dial.style.setProperty('--position', Math.max(0, Math.min(100, 50 - level * 10)) + '%')
   }
+  showReach(ready ? state : undefined)
   const zones =
-    ready && !state?.palette && autoStart && !compact && !state?.radiusOnly && state?.target.type === 'FRAME'
+    ready &&
+    !state?.palette &&
+    autoStart &&
+    !compact &&
+    !state?.radiusOnly &&
+    state?.target.type === 'FRAME' &&
+    ['browse', 'gap', 'padding', 'radius'].includes(state.mode)
   get('zones').hidden = get('boundaries').hidden = !zones
   if (zones) {
     const mode = state?.active && (state.tracking || state.edgeRemaining !== undefined) ? state.mode : ''
@@ -184,8 +227,8 @@ function pairing() {
           'Доступ нужен только к видео.',
         ]
       : [
-          'Управляй слоями жестами',
-          'В панели видны только руки. Видео остаётся на Mac. Закроешь плагин — камера выключится.',
+          'Начни с меню жестов',
+          'Покажи ладонь и указательный палец другой руки на полсекунды. Затем выбирай инструмент щипком.',
         ]
   status(
     error
@@ -202,10 +245,11 @@ function pairing() {
   text('pairTitle', title)
   text('help', help)
   get('pair').hidden = calibrating
+  get('privacy').hidden = stage !== 'standby'
   get('automatic').hidden = !!error || waiting || calibrating
   if (!calibrating) {
     const demo = stage === 'standby' ? demoMode : undefined
-    const [label, , example] = guide[demo || 'size']
+    const [label, , example] = demo ? guide[demo] : (['Меню', '', 'menu'] as const)
     text('guideNote', 'Наведи на жест, чтобы увидеть пример')
     text('cameraInfo', 'Пример · ' + label)
     get('stageView').style.setProperty('--inset', '0%')
@@ -244,6 +288,7 @@ function sample(s: Sample) {
     : ''
   if (!document.hidden) {
     lastSample = now
+    positionReach(s.width, s.height)
     const inset = zoneInset(s.width, s.height) + '%'
     if (get('stageView').style.getPropertyValue('--inset') !== inset)
       get('stageView').style.setProperty('--inset', inset)
@@ -263,7 +308,16 @@ function sample(s: Sample) {
       s.width,
       s.height,
     )
-    text('emptyLabel', tracker.overlap ? 'Кисти перекрылись' : 'Рук в кадре нет')
+    text(
+      'emptyLabel',
+      tracker.overlap
+        ? 'Разведи кисти'
+        : state?.handsFree && !state.active
+          ? 'Жесты на паузе'
+          : state?.preview
+            ? 'Верни руку в кадр'
+            : 'Покажи руку в кадре',
+    )
     get('noHand').hidden = !!hands.length
   }
   if (session.stage === 'calibration') {
@@ -394,6 +448,7 @@ function readout(s: State) {
   const selecting = mode === 'select'
   const moving = mode === 'browse'
   const move = moveShortcut(s)
+  if (compact && selecting && map?.candidate) text('target', 'Под пальцем')
   const value = selecting
     ? map?.candidate || (move ? 'Выбрано · ' + target.name : 'Укажи на объект')
     : preview?.value || target.value || ''
@@ -404,7 +459,9 @@ function readout(s: State) {
       : moving
         ? 'Масштаб холста'
         : selecting
-          ? 'Область просмотра'
+          ? map?.candidate
+            ? 'Под пальцем'
+            : 'Область просмотра'
           : target.reason
             ? 'Инструмент недоступен'
             : 'Предпросмотр',
@@ -413,7 +470,15 @@ function readout(s: State) {
     text('layerType', get('previewTitle').textContent || '')
     text('previewTitle', '')
   }
-  text('value', value)
+  const output = get('value')
+  const split = preview && !compact ? value.indexOf('→') : -1
+  if (split > 0) {
+    if (output.textContent !== value || !output.firstElementChild) {
+      const before = document.createElement('span')
+      before.textContent = value.slice(0, split + 1)
+      output.replaceChildren(before, value.slice(split + 1))
+    }
+  } else if (output.firstElementChild || output.textContent !== value) output.textContent = value
   get('value').classList.toggle('long', value.length > 18)
   get('value').classList.toggle('candidate', selecting)
   get('value').title = value
@@ -489,7 +554,12 @@ function readout(s: State) {
     target.reason ||
     s.hint
   const [example, title] = cueFor(s, handCount, tracker.overlap, !!offHold.progress, autoStart)
-  const detail = hint === get('target').textContent ? '' : hint
+  const detail =
+    selecting && map?.candidate && hint === 'Сделай короткий щипок' && !compact
+      ? 'Сомкни большой и указательный пальцы'
+      : hint === get('target').textContent
+        ? ''
+        : hint
   const countdown = resume ? (Math.ceil(s.edgeRemaining! / 100) / 10).toFixed(1).replace('.', ',') + ' с' : ''
   text('cue', resume ? 'Пауза у края · ' + countdown : title)
   text(
@@ -506,30 +576,30 @@ function readout(s: State) {
     'guideNote',
     !preview
       ? 'Меню · ладонь + указательный палец'
-      : s.radiusOnly
-        ? 'Радиус в любой зоне · ↑ больше  ↓ меньше'
-        : 'Два пальца · ↑ больше  ↓ меньше',
+      : ['gap', 'padding', 'radius'].includes(mode)
+        ? s.radiusOnly
+          ? 'Любая зона · ↑ больше  ↓ меньше'
+          : 'Два пальца · ↑ больше  ↓ меньше'
+        : 'Кулак · отменить правку',
   )
+  if (!s.palette) get('keyPreview').hidden = true
   if (s.palette) {
     const p = s.palette
-    const label = p.phase === 'type' ? 'Набор текста' : p.tool ? titles[p.tool] : 'Меню'
+    const label =
+      p.phase === 'type' && p.tool === 'text'
+        ? 'Набор текста'
+        : p.phase === 'confirm' && p.menu !== 'main'
+          ? titles[p.menu]
+          : p.tool
+            ? titles[p.tool]
+            : 'Меню'
     status('Авто · ' + label, tracking ? 'on' : 'wait')
-    text(
-      'cue',
-      p.phase === 'confirm'
-        ? 'Подтверди команду'
-        : p.phase === 'drag'
-          ? 'Проверь положение'
-          : p.phase === 'place'
-            ? 'Укажи на миниатюре'
-            : p.phase === 'type'
-              ? 'Набирай текст щипками'
-              : handCount === 1
-                ? 'Выбери команду'
-                : 'Оставь одну руку в кадре',
-    )
-    text('hint', handCount > 1 ? 'Оставь только руку с указательным пальцем' : p.hint)
-    showGuide('coach', p.phase === 'confirm' ? 'open' : p.phase === 'drag' ? 'move' : 'choose')
+    const [pose, action, note] = tracker.overlap
+      ? ['apart' as const, 'Разведи кисти', 'Оставь в кадре одну руку']
+      : menuCue(p, handCount)
+    text('cue', action)
+    text('hint', note)
+    showGuide('coach', pose)
     paletteView(p, s)
   } else if (
     s.handsFree &&
@@ -537,7 +607,7 @@ function readout(s: State) {
     !preview &&
     (s.hint.includes('для меню') || (!tracking && !notice && !tracker.overlap))
   ) {
-    text('cue', 'Меню инструментов')
+    text('cue', 'Открой меню жестом')
     text('hint', 'Покажи ладонь и указательный палец другой руки на полсекунды')
     showGuide(compact ? 'none' : 'coach', 'menu')
   } else {

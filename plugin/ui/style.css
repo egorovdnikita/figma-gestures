@@ -238,6 +238,29 @@ svg:not(#diagram) {
 #demo {
   z-index: 1;
 }
+#reach {
+  position: absolute;
+  border-radius: 6px;
+  background-color: #6ab7ff0d;
+  background-image:
+    linear-gradient(to right, #9bcaff42 1px, transparent 1px),
+    linear-gradient(to bottom, #9bcaff42 1px, transparent 1px);
+  background-size: calc(100% / var(--cols)) calc(100% / var(--rows));
+  box-shadow: inset 0 0 0 1px #a1d2ff99;
+  overflow: hidden;
+  pointer-events: none;
+}
+#reach i {
+  display: block;
+  width: calc(100% / var(--cols));
+  height: calc(100% / var(--rows));
+  background: #78c6ff3d;
+  box-shadow: inset 0 0 0 1px #addbff;
+}
+#reach i.armed {
+  background: #289bff91;
+  box-shadow: inset 0 0 0 1.5px #bde4ff;
+}
 #cameraInfo {
   position: absolute;
   top: 10px;
@@ -264,13 +287,28 @@ svg:not(#diagram) {
   gap: 14px;
 }
 #noHand span {
-  width: 50px;
+  width: 68px;
   height: 50px;
-  border-radius: 50%;
-  border: 1px dashed #87bdfe90;
-  box-shadow: 0 0 0 9px #60a5fa0c;
+  border-radius: 12px;
+  background:
+    linear-gradient(#93c8ff 0 0) top left,
+    linear-gradient(#93c8ff 0 0) top right,
+    linear-gradient(#93c8ff 0 0) bottom left,
+    linear-gradient(#93c8ff 0 0) bottom right;
+  background-size: 15px 15px;
+  background-repeat: no-repeat;
+  position: relative;
+  isolation: isolate;
   display: grid;
   place-items: center;
+}
+#noHand span:after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 10px;
+  background: #192b3f;
+  z-index: -1;
 }
 #noHand span:before {
   content: '';
@@ -278,6 +316,7 @@ svg:not(#diagram) {
   height: 8px;
   border-radius: 50%;
   background: #83baff;
+  box-shadow: 0 0 0 7px #60a5fa20;
 }
 #emptyLabel {
   color: #b8cce4;
@@ -323,6 +362,9 @@ svg:not(#diagram) {
 #coach strong {
   font-size: 14px;
   line-height: 20px;
+}
+#coach > div:first-of-type {
+  flex: 1;
 }
 #hint {
   font-size: 13px;
@@ -398,6 +440,12 @@ svg:not(#diagram) {
   font-size: 17px;
   line-height: 21px;
 }
+#value:has(span) {
+  color: var(--illustration);
+}
+#value > span {
+  font-weight: 500;
+}
 #value.long {
   font-size: 14px;
   line-height: 18px;
@@ -422,7 +470,7 @@ svg:not(#diagram) {
 #guide {
   display: grid;
   grid-template-columns: 1fr 1.15fr 1fr;
-  gap: 3px;
+  gap: 4px;
 }
 #guide > div {
   display: grid;
@@ -432,6 +480,7 @@ svg:not(#diagram) {
   border-radius: 8px;
   padding: 2px 3px;
   height: 42px;
+  background: var(--secondary);
 }
 #guide canvas {
   grid-row: 1/3;
@@ -453,6 +502,7 @@ svg:not(#diagram) {
   white-space: nowrap;
 }
 #guide .current {
+  box-shadow: inset 0 0 0 1px var(--illustration);
   background: var(--tint);
   color: var(--illustration);
 }
@@ -462,6 +512,11 @@ svg:not(#diagram) {
 #pair {
   gap: 6px;
   margin-block: auto;
+}
+#privacy {
+  font-size: 12px;
+  line-height: 16px;
+  text-wrap: pretty;
 }
 #pairTitle {
   font-size: 19px;
@@ -635,6 +690,12 @@ footer button {
 #guide [role='button'] {
   cursor: help;
 }
+#guide [role='button']:hover {
+  background: var(--hover);
+}
+#guide [role='button']:active {
+  background: var(--pressed);
+}
 #guide [role='button']:focus-visible {
   outline: 2px solid var(--focus);
 }
@@ -727,9 +788,52 @@ body:not(.ready) #guide canvas {
   margin-block: auto;
 }
 #commandValue {
+  flex: none;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
+}
+#commandBar {
+  height: 36px;
+  gap: 12px;
+}
+#commandBar.typing {
+  background: var(--secondary);
+  border-radius: 8px;
+  padding-inline: 10px;
+}
+#commandBar.typing strong {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  text-overflow: clip;
+  white-space: pre;
+}
+#commandBar.typing strong.empty {
+  color: var(--muted);
+  font-size: 14px;
+}
+#commandBar.typing strong:not(.empty):after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 18px;
+  vertical-align: -3px;
+  margin-left: 2px;
+  background: var(--accent);
+}
+#keyPreview {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  flex: 0 0 48px;
+  height: 48px;
+  border-radius: 9px;
+  color: var(--illustration);
+  background: var(--tint);
+  font-size: 26px;
+  font-weight: 600;
 }
 #commandBoard {
   position: relative;
@@ -755,15 +859,46 @@ body:not(.ready) #guide canvas {
   font-weight: 500;
 }
 #choices b {
+  display: grid;
+  place-items: center;
+  height: 24px;
   font:
-    500 24px/26px -apple-system,
+    600 16px/20px Inter,
     sans-serif;
   color: var(--illustration);
 }
-#choices .chosen {
+#choices b svg {
+  width: 22px;
+  height: 22px;
+  stroke: none;
+}
+#choices > div > span {
+  color: var(--text);
+  font-weight: 500;
+}
+#choices > .sectionLink {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+#choices .sectionLink b {
+  color: var(--muted);
+}
+#choices > div.chosen {
   color: var(--illustration);
   background: var(--tint);
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+#choices.armed > div.chosen,
+#keyPreview.armed {
+  color: var(--figma-color-text-onbrand, #fff);
+  background: var(--figma-color-bg-brand-hover, #0769bd);
+  box-shadow: none;
+}
+#choices.armed .chosen :is(b, span) {
+  color: inherit;
+}
+#choices.armed .chosen .paint {
+  box-shadow: 0 0 0 2px #fffc;
 }
 #choices.keyboard {
   grid-template-columns: repeat(7, 1fr);
@@ -773,21 +908,17 @@ body:not(.ready) #guide canvas {
   font-size: 16px;
   border-radius: 6px;
 }
+#choices.keyboard .keyTool:not(.chosen) {
+  background: var(--tint);
+}
+#choices.keyboard.upper .keyTool:nth-child(36) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 #choices.keyboard .keyTool {
   font-size: 11px;
   color: var(--illustration);
   letter-spacing: -0.2px;
-}
-#finger {
-  position: absolute;
-  pointer-events: none;
-  width: 12px;
-  height: 12px;
-  transform: translate(-50%, -50%);
-  border: 2px solid white;
-  box-shadow: 0 1px 4px #0006;
-  background: var(--accent);
-  border-radius: 50%;
 }
 #drawing {
   display: block;

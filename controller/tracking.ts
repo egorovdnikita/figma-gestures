@@ -21,6 +21,9 @@ type Track = {
   lastPinch?: number
 }
 const trackLifetime = 280
+// Границы движения кончика пальца в зеркальном кадре. Панель использует
+// те же размеры для подсветки рабочей области на схеме кисти.
+export const pointingArea = { x: 0.26, y: 0.14, width: 0.48, height: 0.44 } as const
 
 // Вход — точки в зеркальной системе панели. Запас у края учитывает
 // размер кадра, поэтому одинаково работает для камер 4:3 и 16:9.
@@ -316,7 +319,10 @@ export class Tracker {
       // Масштаб щипка, ладони и координаты схемы кисти не меняются.
       const { x, y } =
         pose === 'point'
-          ? { x: clamp((points[8].x - 0.26) / 0.48), y: clamp((points[8].y - 0.14) / 0.44) }
+          ? {
+              x: clamp((points[8].x - pointingArea.x) / pointingArea.width),
+              y: clamp((points[8].y - pointingArea.y) / pointingArea.height),
+            }
           : pose === 'pinch'
             ? { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2 }
             : points[9]
