@@ -43,6 +43,7 @@ export class Gesture {
   private samples: number[] = []
   private offset = initial()
   private lastMatch = 0
+  private releaseAt?: number
   private uncertain = false
   private recoveringAt?: number
   private regripAt?: number
@@ -52,6 +53,7 @@ export class Gesture {
   private motion: Hand[] = []
   private position = { x: 0, y: 0 }
   reset(wait = false) {
+    this.releaseAt = undefined
     this.phase = wait ? 'wait' : 'idle'
     this.progress = 0
     this.start = []
@@ -69,7 +71,11 @@ export class Gesture {
     this.motion = []
     this.held = this.lastPose
   }
+  interruptRelease() {
+    this.releaseAt = undefined
+  }
   lost() {
+    this.releaseAt = undefined
     this.confirm = ''
     this.progress = 0
     this.idleAt = 0
@@ -146,6 +152,7 @@ export class Gesture {
     width: number,
     height: number,
     objectWidth = 1,
+    direct = false,
   ): Result {
     if (!hands.length || !this.hasHands(hands)) {
       this.lost()
@@ -270,6 +277,28 @@ export class Gesture {
       }
       return
     }
+    // В автоматическом режиме отпускание должно быть видно. Отсутствие руки,
+    // кулак и неопределённая поза никогда не означают запись.
+    if (direct && this.phase === 'drag' && !match) {
+      const released = hands.some(
+        (h) => h.pose === 'open' || h.pose === 'point' || (!layout && mode !== 'copy' && h.pose === 'two'),
+      )
+      if (!released || hands.some((h) => h.pose === 'other' || h.pose === 'fist')) {
+        this.releaseAt = undefined
+        this.hint = 'Раскрой ладонь в кадре, чтобы завершить'
+        if (t - this.lastMatch >= 200) {
+          this.lost()
+          return 'lost'
+        }
+        return 'uncertain'
+      }
+      this.releaseAt ??= t
+      this.hint = 'Отпусти жест'
+      if (t - this.releaseAt < (mode === 'move' ? 160 : 100)) return 'uncertain'
+      this.review(mode)
+      return 'preview'
+    }
+    this.releaseAt = undefined
     if (!match) {
       if (this.phase === 'idle') return
       const release =
@@ -316,7 +345,7 @@ export class Gesture {
       }
       this.phase = 'drag'
       this.anchor(hands, t, layout, mode)
-      if (mode === 'copy') this.review(mode)
+      if (mode === 'copy' && !direct) this.review(mode)
       return 'capture'
     }
     const base = this.start[0]
@@ -329,8 +358,12 @@ export class Gesture {
         this.moved = t
         this.stableSpread = spread
       }
-      this.hint = delta ? 'Замри на полсекунды' : 'Измени расстояние между пальцами'
-      this.progress = delta ? Math.min(1, (t - this.moved) / 450) : 0
+      this.hint = delta
+        ? direct
+          ? 'Раскрой ладонь для записи'
+          : 'Замри на полсекунды'
+        : 'Измени расстояние между пальцами'
+      this.progress = delta && !direct ? Math.min(1, (t - this.moved) / 450) : 0
       if (this.progress === 1) this.review(mode)
     } else if (mode === 'move') {
       this.move(hand, width, height, step)

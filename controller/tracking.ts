@@ -1,3 +1,4 @@
+import { conflict } from './overlap'
 import type { Hand } from '../shared/types'
 
 export type Point = { x: number; y: number }
@@ -99,11 +100,14 @@ export class Calibration {
 
 /** Координаты модели — незеркальные. Отражаем один раз на входе. */
 export class Tracker {
+  overlap = false
   private tracks = new Map<string, Track>()
   private next = 1
   readonly calibration = new Calibration()
 
   update(detections: Detection[], width: number, height: number, at: number): Observed[] {
+    this.overlap = conflict(detections, width, height, at, this.tracks)
+    if (this.overlap && detections[0]?.side !== detections[1]?.side) detections = []
     const observed: Observed[] = []
     const active = new Map<string, Track>()
     for (const { points: raw, side, score } of detections) {

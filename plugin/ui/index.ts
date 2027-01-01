@@ -1,3 +1,5 @@
+import { PairStats } from '../../controller/pair'
+import { Hold, defaultSteps } from '../../shared/handsFree'
 import { Tracker, prompts } from '../../controller/tracking'
 import { handView } from '../../controller/visual'
 import { drawExamples } from '../../controller/examples'
@@ -29,16 +31,19 @@ const tools: Mode[][] = [
   ['gap', 'padding', 'radius'],
 ]
 const lastMode = tools.map((group) => group[0])
-const steps: Record<Mode, number> = {
-  browse: 1,
-  select: 1,
-  move: 1,
-  size: 1,
-  rotate: 1,
-  copy: 1,
-  gap: 4,
-  padding: 4,
-  radius: 2,
+const steps = { ...defaultSteps }
+const startHold = new Hold()
+const videoHold = new Hold()
+let videoLatched = false
+let pairs = new PairStats()
+const offHold = new Hold()
+function resetHands() {
+  startHold.reset()
+  videoHold.reset()
+  offHold.reset()
+  pairs = new PairStats()
+  videoLatched = false
+  text('pairStats', '')
 }
 const types: Record<string, string> = {
   FRAME: 'Фрейм',
@@ -58,6 +63,10 @@ const types: Record<string, string> = {
 }
 let axis: Axis = 'all'
 let state: State | undefined
+// После паузы запуск возвращает тот же способ управления. Выбор инструмента
+// в списке явно переключает следующий запуск на ручной режим.
+let autoStart = true
+let gripHint = ''
 let session: Session = { stage: 'connecting' }
 let compact = false
 
@@ -174,6 +183,7 @@ function sample(s: Sample) {
   const now = performance.now()
   const observations = tracker.update(s.detections, s.width, s.height, now)
   const hands = observations.map((o) => o.hand)
+  if (session.stage === 'ready') text('pairStats', pairs.observe(hands, tracker.overlap, now))
   if (!get('camera').hidden) {
     if (s.jpeg) {
       image.src = 'data:image/jpeg;base64,' + s.jpeg
@@ -187,6 +197,7 @@ function sample(s: Sample) {
       s.width,
       s.height,
     )
+    text('noHand', tracker.overlap ? 'Разведи руки' : 'Покажи кисть целиком')
     get('noHand').hidden = !!hands.length
   }
   if (session.stage === 'calibration') {
@@ -196,13 +207,45 @@ function sample(s: Sample) {
     }
     if (!calibratedOnce) {
       calibratedOnce = true
-      setTool('move')
+      send({ type: 'mode', mode: 'move', step: steps.move, axis: 'all' })
     }
     link.calibrated()
     return
   }
-  if (session.stage === 'ready' && state?.ready && !document.hidden)
-    send({ type: 'frame', time: s.time, hands: state.active ? hands : [] })
+  if (session.stage !== 'ready' || !state?.ready || document.hidden) return
+  const focused = document.hasFocus()
+  const pinches = hands.filter((h) => h.pose === 'pinch').length
+  gripHint =
+    hands.length === 2 && pinches === 2
+      ? 'Размер · оба щипка. Удержи 0,2 с'
+      : hands.length === 2 && pinches === 1
+        ? 'Один щипок. Для размера сожми вторую руку'
+        : hands.length === 2
+          ? 'Ладони — масштаб. Два щипка — размер слоя'
+          : ''
+  const power = focused && !state.preview && hands.length === 2 && hands.every((h) => h.pose === 'fist')
+  if (offHold.check(power ? hands.map((h) => h.id).join(',') : '', now, 1500)) {
+    link.disconnect()
+    return
+  }
+  const palm = focused && !state.active && hands.length === 1 && hands[0].pose === 'open'
+  if (startHold.check(palm ? String(hands[0].id) : '', now, 1000)) {
+    send({ type: 'handsFree' })
+    return
+  }
+  const videoPose =
+    focused && state.handsFree && !state.preview && hands.length === 2 && hands.every((h) => h.pose === 'two')
+  if (!videoPose) videoLatched = false
+  if (videoHold.check(videoPose && !videoLatched ? hands.map((h) => h.id).join(',') : '', now, 700)) {
+    videoLatched = true
+    requested = !requested
+    render()
+  }
+  if (state.handsFree && !focused) {
+    send({ type: 'blur' })
+    return
+  }
+  send({ type: 'frame', time: s.time, hands: state.active ? hands : [] })
 }
 
 function controls({
@@ -211,7 +254,8 @@ function controls({
   axis: selectedAxis,
   target,
 }: Pick<State, 'mode' | 'step' | 'axis' | 'target'>) {
-  const label = target.name || target.reason || 'Выбери объект или включи навигацию'
+  const label =
+    target.name || (state?.handsFree ? 'Укажи на слой для выбора' : 'Выбери объект или включи навигацию')
   text('target', label)
   get('target').title = label
   text('layerType', types[target.type] || (target.type ? 'Слой' : ''))
@@ -245,7 +289,7 @@ function moveShortcut(s: State) {
   const label = action ? 'Переместить ' + action.name : ''
   text('moveSelection', label)
   move.title = label
-  move.classList.toggle('primary', s.mode === 'select' || !!s.target.reason)
+  move.classList.toggle('primary', !autoStart && (s.mode === 'select' || !!s.target.reason))
   move.hidden = !action
   get('actions').classList.toggle('with-move', !!action)
   if (action?.token !== pressedMove) pressedMove = undefined
@@ -253,7 +297,8 @@ function moveShortcut(s: State) {
 }
 
 function readout(s: State) {
-  const { active, target, mode, preview, map, tx, tracking, notice, progress } = s
+  const { active, target, mode, preview, map, tx, tracking, notice } = s
+  const progress = offHold.progress || startHold.progress || videoHold.progress || s.progress
   // Убираем мерцание заголовка на одиночном пустом кадре. Кнопка и
   // запись зависят от фактического tracking и блокируются сразу.
   const now = performance.now()
@@ -261,7 +306,15 @@ function readout(s: State) {
   else if (tracking) lastTracked = now
   const visible = now - lastTracked < 150
   status(
-    active ? (visible ? 'Управление активно' : 'Ищу руку') : 'Камера включена · Пауза',
+    tracker.overlap
+      ? 'Разведи руки'
+      : s.handsFree
+        ? 'Авто · ' + names[mode]
+        : active
+          ? visible
+            ? 'Вручную · ' + names[mode]
+            : 'Ищу руку'
+          : 'Камера включена · Пауза',
     active && visible ? 'on' : 'wait',
   )
   const selecting = mode === 'select'
@@ -312,8 +365,16 @@ function readout(s: State) {
   const startHint = move && describeMove && !active ? '«Переместить» сразу включит управление.' : ''
   const guidance = [selectionHint, layoutHint, startHint].filter(Boolean).join(' ')
   const hint =
+    (offHold.progress ? 'Держи оба кулака для отключения камеры' : '') ||
+    (tracker.overlap ? 'Кисти перекрылись. Разведи руки' : '') ||
+    (startHold.progress ? 'Держи ладонь для старта без кнопок' : '') ||
+    (videoHold.progress ? 'Держи жест для переключения видео' : '') ||
     notice ||
-    (mode === 'move' && !active && !target.reason ? 'Нажми «Начать». Щипок двигает слой на холсте.' : '') ||
+    (!active && !document.hasFocus() ? 'Верни фокус панели для управления жестами' : '') ||
+    (!active ? 'Для автоуправления покажи ладонь на 1 с' : '') ||
+    (s.handsFree && !tracking ? 'Покажи ладонь для обзора или укажи на слой' : '') ||
+    (s.handsFree && !preview && !target.reason && gripHint) ||
+    (s.handsFree ? s.hint : '') ||
     (selecting && (map?.pointer || s.hint.startsWith('Сложная форма')) ? s.hint : '') ||
     (mode !== 'move' && target.reason) ||
     guidance ||
@@ -337,18 +398,23 @@ function readout(s: State) {
   get('progress').setAttribute('aria-valuenow', String(Math.round(progress * 100)))
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
   if (!compact) diagram(s)
-  text('toggle', active ? 'Пауза' : 'Начать')
+  text('toggle', active ? 'Пауза' : autoStart ? 'Начать авто' : 'Начать')
   if (requested && !compact) text('layerType', names[mode])
-  button('toggle').disabled = !active && !!target.reason
-  button('toggle').classList.toggle('primary', !active && !(move && (selecting || target.reason)))
+  button('toggle').disabled = !active && !autoStart && !!target.reason
+  button('toggle').classList.toggle(
+    'primary',
+    !active && (autoStart || !(move && (selecting || target.reason))),
+  )
   button('cancel').hidden = !preview
-  button('apply').hidden = !preview || mode === 'move'
+  button('apply').hidden = !!s.handsFree || !preview || mode === 'move'
   button('apply').disabled = tx === undefined || pending === tx || !preview?.changed || !active || !tracking
 }
 
 function render() {
   const ready = session.stage === 'ready' && !!state?.ready
   document.body.classList.toggle('ready', ready)
+  document.body.classList.toggle('hands-free', !!state?.handsFree)
+  get('automatic').hidden = !state?.handsFree
   get('pair').hidden = get('pairActions').hidden = ready
   document.querySelector<HTMLElement>('.controls')!.hidden = !ready
   camera()
@@ -373,6 +439,9 @@ const link = connection(
   (next) => {
     session = next
     if (next.stage === 'calibration' || next.stage === 'offline') {
+      autoStart = true
+      gripHint = ''
+      resetHands()
       tracker = new Tracker()
       requested = false
       hideImage()
@@ -386,6 +455,7 @@ const link = connection(
   },
   (next) => {
     state = next
+    if (next.handsFree) autoStart = true
     if (pending !== next.tx) pending = undefined
     render()
     if (!document.hidden && session.stage === 'ready') measure(next, !get('camera').hidden)
@@ -394,6 +464,7 @@ const link = connection(
 )
 
 function setTool(mode: Mode, step = steps[mode]) {
+  autoStart = false
   send({ type: 'mode', mode, step, axis: mode === 'padding' ? axis : 'all' })
 }
 
@@ -459,11 +530,13 @@ moveButton.onclick = (event) => {
     token !== state.moveAction.token
   )
     return
+  autoStart = false
   send({ type: 'moveSelection', token, step: steps.move })
   document.body.focus()
 }
 button('connect').onclick = (event) => {
   if (!event.isTrusted || document.hidden) return
+  document.body.focus()
   if (session.stage === 'standby' || session.stage === 'offline') link.start()
   else link.disconnect()
 }
@@ -496,7 +569,7 @@ function apply(event: MouseEvent | KeyboardEvent) {
 }
 
 button('toggle').onclick = (event) => {
-  send({ type: state?.active ? 'pause' : 'start' })
+  send({ type: state?.active ? 'pause' : autoStart ? 'handsFree' : 'start' })
   if (event.detail) document.body.focus()
 }
 button('cancel').onclick = () => send({ type: 'cancel' })
@@ -527,6 +600,9 @@ document.addEventListener('keydown', (event) => {
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    startHold.reset()
+    videoHold.reset()
+    offHold.reset()
     requested = false
     measure.suspend()
     send({ type: 'hidden' })
@@ -534,7 +610,10 @@ document.addEventListener('visibilitychange', () => {
   camera()
 })
 window.addEventListener('blur', () => {
-  if (state?.active && state.mode === 'move') send({ type: 'blur' })
+  offHold.reset()
+  startHold.reset()
+  videoHold.reset()
+  if (state?.active && (state.mode === 'move' || state.handsFree)) send({ type: 'blur' })
 })
 drawExamples()
 link.connect()

@@ -1,0 +1,281 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { host } from './host'
+import { Hold } from '../shared/handsFree'
+import type { Hand } from '../shared/types'
+const hand = (pose: Hand['pose'], x = 0.5, id = 1, spread = 0.4, angle = 0): Hand => ({
+  pose,
+  x,
+  id,
+  y: 0.12,
+  angle,
+  spread,
+})
+const thumb = hand('thumb')
+const open = hand('open')
+const pinch = hand('pinch')
+async function setup() {
+  let time = 100000
+  const h = await host(() => time)
+  Object.assign(h.card, {
+    absoluteTransform: [
+      [1, 0, 0],
+      [0, 1, 0],
+    ],
+    absoluteBoundingBox: { x: 0, y: 0, width: 160, height: 100 },
+    resize(w: number, v: number) {
+      h.card.width = w
+      h.card.height = v
+    },
+  })
+  Object.defineProperty(h.card, 'relativeTransform', {
+    get() {
+      const a = (-h.card.rotation * Math.PI) / 180
+      return [
+        [Math.cos(a), -Math.sin(a), h.card.x],
+        [Math.sin(a), Math.cos(a), h.card.y],
+      ]
+    },
+    set(m: Transform) {
+      h.card.x = m[0][2]
+      h.card.y = m[1][2]
+      h.card.rotation = (Math.atan2(-m[1][0], m[0][0]) * 180) / Math.PI
+    },
+  })
+  for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
+  function hold(n: number, ...hands: Hand[]) {
+    for (let i = 0; i < n; i++) {
+      time += 40
+      h.send({ type: 'frame', time, hands })
+      h.events.timer()
+    }
+  }
+  return { h, hold }
+}
+test('Старт только непрерывной ладонью. Смена руки и пропуск обнуляют отсчёт', () => {
+  const g = new Hold()
+  assert.equal(g.check('A', 10, 1000), false)
+  assert.equal(g.check('A', 1020, 1000), false)
+  for (let i = 0; i < 10; i++) assert.equal(g.check('B', 1100 + i * 100, 1000), false)
+  assert.equal(g.check('B', 2100, 1000), true)
+})
+test('Без кнопок. Обзор → указание → выбор → перенос → пауза. Щипок выбора не двигает слой', async () => {
+  const { h, hold } = await setup()
+  assert.equal(h.state.handsFree, true)
+  h.page.selection = []
+  h.events.selectionchange()
+  hold(10, open)
+  hold(4, hand('open', 0.55))
+  assert.ok('center' in h.figma.viewport)
+  hold(9, hand('point', 0.08))
+  assert.equal(h.state.map?.candidate, 'Card')
+  hold(12, hand('pinch', 0.08))
+  assert.equal(h.page.selection[0], h.card)
+  assert.equal(h.card.x, 0)
+  h.events.selectionchange()
+  hold(6, open)
+  hold(10, pinch)
+  hold(5, hand('pinch', 0.56))
+  assert.equal(h.card.x, 60)
+  hold(7, open)
+  assert.equal(h.commits, 1)
+  hold(20, hand('fist'))
+  assert.equal(h.state.active, false)
+  assert.equal(h.state.handsFree, false)
+})
+for (const [mode, x] of [
+  ['gap', 0.24],
+  ['padding', 0.51],
+  ['radius', 0.76],
+] as const) {
+  test('Без кнопок. ' + mode + ' фиксируется до отпускания, смена зоны не меняет инструмент', async () => {
+    const { h, hold } = await setup()
+    hold(8, hand('two', x))
+    hold(20, hand('two', 1 - x, 1, 0.52))
+    assert.equal(h.state.mode, mode)
+    assert.equal(h.state.tx, undefined)
+    assert.equal(h.commits, 0)
+    hold(2, open)
+    assert.equal(h.commits, 0)
+    hold(4, open)
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 1, h.state.notice)
+    if (mode === 'gap') assert.equal(h.card.itemSpacing, 16)
+    if (mode === 'padding') assert.equal(h.card.paddingTop, 12)
+    if (mode === 'radius') assert.equal(h.card.topLeftRadius, 2)
+    hold(40, open)
+    assert.equal(h.commits, 1)
+    assert.equal(h.state.preview, undefined)
+  })
+}
+test('Без кнопок. Два щипка меняют размер. Пропажа руки не включает перенос', async () => {
+  const { h, hold } = await setup()
+  hold(10, hand('pinch', 0.3), hand('pinch', 0.7, 2))
+  hold(5, hand('pinch', 0.25), hand('pinch', 0.75, 2))
+  assert.equal(h.state.mode, 'size')
+  const value = h.state.preview?.value
+  hold(2, hand('pinch', 0.27))
+  assert.equal(h.state.tracking, false)
+  hold(7, hand('pinch', 0.2), hand('pinch', 0.8, 2))
+  assert.equal(h.state.preview?.value, value)
+  hold(5, open, hand('open', 0.8, 2))
+  await new Promise(setImmediate)
+  assert.equal(h.card.width, 200, h.state.notice)
+  assert.equal(h.card.height, 125)
+  assert.equal(h.commits, 1)
+})
+test('Без кнопок. Щипок и открытая ладонь выбирают поворот независимо от порядка рук', async () => {
+  const { h, hold } = await setup()
+  hold(10, open, hand('pinch', 0.77, 2))
+  hold(9, open, hand('pinch', 0.78, 2, 0.4, 30))
+  assert.equal(h.state.mode, 'rotate')
+  hold(3, hand('other', 0.77, 2))
+  assert.equal(h.commits, 0)
+  hold(5, hand('open', 0.7, 2))
+  await new Promise(setImmediate)
+  assert.ok(Math.abs(h.card.rotation - 30) < 0.0001, h.state.notice)
+  assert.equal(h.commits, 1)
+})
+test('Без кнопок. Копия только после отпускания, удержание жеста её не дублирует', async () => {
+  const { h, hold } = await setup()
+  Object.assign(h.card, {
+    clone() {
+      const c = { ...h.card, id: 'clone' }
+      h.page.children = [h.card, c]
+      return c
+    },
+  })
+  hold(48, thumb)
+  assert.equal(h.state.mode, 'copy')
+  assert.equal(h.commits, 0)
+  hold(5, open)
+  await new Promise(setImmediate)
+  assert.equal(h.commits, 1, h.state.notice)
+  hold(44, open)
+  assert.equal(h.page.children.length, 2)
+  assert.equal(h.state.preview, undefined)
+})
+test('Разрыв, перекрытие, другая рука, уход из Figma, кулак и смена выделения исключают применение', async () => {
+  for (const event of ['disconnect', 'covered', 'wrong', 'hidden', 'blur', 'cancel', 'selection'] as const) {
+    const { h, hold } = await setup()
+    hold(10, hand('two', 0.2))
+    hold(20, hand('two', 0.2, 1, 0.52))
+    hold(2, open)
+    if (event === 'covered') hold(3)
+    else if (event === 'wrong') hold(2, hand('open', 0.5, 2))
+    else if (event === 'selection') h.events.selectionchange()
+    else if (event === 'cancel') hold(18, hand('fist'))
+    else h.send({ type: event })
+    hold(7, open)
+    await new Promise(setImmediate)
+    assert.equal(h.commits, 0, event)
+    assert.equal(h.card.itemSpacing, 12)
+  }
+})
+
+test('Краткая пропажа пары отличается от пересечения, смены ID и долгого отсутствия', async () => {
+  const { PairStats } = await import('../controller/pair')
+  const stats = new PairStats()
+  const pair = [open, hand('open', 0.7, 2)]
+  stats.observe(pair, false, 0)
+  stats.observe([open], false, 50)
+  stats.observe(pair.reverse(), false, 100)
+  assert.equal(stats.returns, 1)
+  assert.equal(stats.conflicts, 0)
+  stats.observe([], true, 140)
+  stats.observe([], true, 180)
+  stats.observe([open, hand('open', 0.7, 3)], false, 260)
+  assert.equal(stats.changes, 1)
+  assert.equal(stats.conflicts, 1)
+  stats.observe([], false, 310)
+  stats.observe(pair, false, 2000)
+  assert.equal(stats.breaks, 3)
+  assert.equal(stats.changes, 1)
+  assert.equal(stats.returns, 1)
+})
+
+test('После изменения размера оставшийся щипок не поворачивает и не двигает слой', async () => {
+  const { h, hold } = await setup()
+  const right = hand('pinch', 0.75, 2)
+  hold(8, hand('pinch', 0.3), hand('pinch', 0.7, 2))
+  hold(5, hand('pinch', 0.25), right)
+  hold(5, open, right)
+  await new Promise(setImmediate)
+  assert.equal(h.card.width, 200)
+  const x = h.card.x
+  hold(12, open, right)
+  hold(12, right)
+  hold(8, hand('pinch', 0.67, 2))
+  assert.equal(h.card.x, x)
+  assert.equal(h.state.preview, undefined)
+  assert.equal(h.commits, 1)
+})
+
+test('Если вторая кисть кратко исчезла при захвате, размер не превращается в перенос', async () => {
+  const { h, hold } = await setup()
+  const right = hand('pinch', 0.75, 2)
+  hold(3, pinch, right)
+  hold(7, pinch)
+  assert.equal(h.state.preview, undefined)
+  hold(10, pinch, right)
+  assert.equal(h.state.mode, 'size')
+  assert.ok(h.state.preview)
+})
+
+test('Точная поправка сохраняет четверть скорости при переходе через обзор', async () => {
+  const { h, hold } = await setup()
+  hold(9, pinch)
+  hold(6, hand('pinch', 0.56))
+  hold(10, open)
+  assert.equal(h.card.x, 60)
+  hold(9, pinch)
+  hold(6, hand('pinch', 0.56))
+  assert.equal(h.card.x, 75)
+  hold(7, open)
+  assert.equal(h.commits, 2)
+})
+
+test('Две синтетические кисти по 21 точке меняют размер слоя без изменения масштаба холста', async () => {
+  const { Tracker } = await import('../controller/tracking')
+  const { pinch: grip, fingers } = await import('../controller/examples')
+  const { observation } = await import('../shared/camera')
+  const { h, hold } = await setup()
+  const tracker = new Tracker()
+  let t = 0
+  function pair(shape: number[][], spread: number, weak = false) {
+    const packets = ['Left', 'Right'].map((side, index) => {
+      const sign = index ? 1 : -1
+      return {
+        side,
+        joints: shape.map(([x, y], i) => [
+          (640 + sign * (spread + 3 * (x - 60))) / 1280,
+          (150 + 3 * y) / 720,
+          weak && index === 1 && i === 8 ? 0.1 : 0.96,
+        ]),
+      }
+    })
+    t += 40
+    const raw = observation({
+      width: 1280,
+      height: 720,
+      hands: t % 80 ? packets : packets.reverse(),
+      time: t,
+    })
+    hold(1, ...tracker.update(raw.detections, 1280, 720, t).map((o) => o.hand))
+  }
+  for (let n = 0; n < 10; n++) pair(grip, 245)
+  assert.equal(h.state.mode, 'size')
+  assert.ok(h.state.preview)
+  for (let n = 1; n <= 8; n++) pair(grip, 245 + n * 5)
+  for (let n = 0; n < 5; n++) pair(grip, 285)
+  const before = h.state.preview.value
+  pair(grip, 285, true)
+  assert.equal(h.commits, 0)
+  for (let n = 0; n < 8; n++) pair(grip, 290)
+  assert.equal(h.state.preview?.value, before)
+  for (let n = 0; n < 9; n++) pair(fingers, 290)
+  await new Promise(setImmediate)
+  assert.equal(h.commits, 1)
+  assert.ok(h.card.width > 160)
+  assert.equal(h.figma.viewport.zoom, 1)
+})

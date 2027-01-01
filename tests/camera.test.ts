@@ -155,8 +155,10 @@ test('Две кисти сохраняют свои ID, пропуск одно�
 
 test('Неоднозначная идентичность и частично обрезанная кисть не отправляются', () => {
   const tracker = new Tracker()
-  const first = tracker.update([hand('Left'), hand()], 1280, 720, 0)
-  const second = tracker.update([hand(), hand('Left')], 1280, 720, 40)
+  const left = hand('Left')
+  left.points.forEach((p) => (p.x -= 0.24))
+  const first = tracker.update([left, hand()], 1280, 720, 0)
+  const second = tracker.update([hand(), left], 1280, 720, 40)
   assert.equal(first.length, 2)
   assert.deepEqual(
     first.map((o) => o.hand.id),
@@ -431,4 +433,31 @@ test('Точки Vision через Tracker до Card. Поворот кисти,
     assert.equal(h.commits, 1)
     assert.equal(h.state.tx, undefined)
   }
+})
+
+test('Перекрытие ладоней и подмена сторон блокируют жесты до разделения рук', () => {
+  const tracker = new Tracker()
+  const pair = (gap: number) => {
+    const a = hand('Left'),
+      b = hand()
+    a.points.forEach((p) => (p.x -= gap / 2))
+    b.points.forEach((p) => (p.x += gap / 2))
+    return [a, b]
+  }
+  const read = (input: Detection[], t: number) => tracker.update(input, 1280, 720, t).map((x) => x.hand.id)
+  const ids = read(pair(0.22), 0)
+  assert.equal(ids.length, 2)
+  assert.deepEqual(read(pair(-0.22), 40), [])
+  assert.ok(tracker.overlap)
+  assert.deepEqual(read(pair(0.22).reverse(), 80), ids)
+  assert.deepEqual(read(pair(0.12), 120), ids)
+  for (let t = 160; t <= 280; t += 40) {
+    assert.deepEqual(read(pair(0.02), t), [])
+    assert.ok(tracker.overlap)
+  }
+  assert.deepEqual(read(pair(0.12), 320), ids)
+  assert.equal(tracker.overlap, false)
+  assert.deepEqual(read(pair(0), 360), [])
+  assert.deepEqual(read(pair(0), 700), [])
+  assert.ok(read(pair(0.12), 740).every((id) => !ids.includes(id)))
 })

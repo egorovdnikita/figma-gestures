@@ -62,6 +62,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           'paired',
           'ready',
           'start',
+          'handsFree',
           'pause',
           'cancel',
           'parent',
@@ -81,6 +82,7 @@ function valid(dest: keyof Routes, b: Obj): boolean {
     case 'ui':
       return (
         b.type === 'state' &&
+        (b.handsFree === undefined || typeof b.handsFree === 'boolean') &&
         options(b) &&
         ['active', 'ready', 'tracking'].every((k) => typeof b[k] === 'boolean') &&
         typeof b.hint === 'string' &&

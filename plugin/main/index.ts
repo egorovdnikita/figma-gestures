@@ -1,5 +1,6 @@
 import { receiver, encode } from '../../shared/protocol'
 import type { State, Command, Frame, Mode } from '../../shared/types'
+import { defaultSteps, Hold, toolFor } from '../../shared/handsFree'
 import { Gesture, prompts } from '../../shared/gesture'
 import {
   inspect,
@@ -57,10 +58,19 @@ function notice(message?: string, ms = 3000) {
   state.notice = message
   noticeUntil = Date.now() + ms
 }
+const actionHold = new Hold()
+let autoHint = ''
+let lastCommand = ''
+let pointedAt = 0
+let pairedAt = 0
+
 let moving: ReturnType<typeof liveMove> | undefined
 let fineUntil = 0,
   fine = false
 function clear(wait = false) {
+  actionHold.reset()
+  autoHint = ''
+  pointedAt = 0
   const current = moving
   moving = undefined
   current?.cancel()
@@ -76,7 +86,7 @@ let shortcut: { key: string; token: number } | undefined
 let actionNumber = 0
 function updateMoveAction() {
   const candidate =
-    state.ready && !busy && !snap && (state.mode !== 'move' || state.target.reason)
+    state.ready && !state.handsFree && !busy && !snap && (state.mode !== 'move' || state.target.reason)
       ? moveCandidate()
       : undefined
   if (!candidate || (state.mode === 'move' && candidate.node.id === candidate.source)) {
@@ -102,12 +112,15 @@ function render() {
   updateMoveAction()
   if (state.mode === 'select') canvas.sync()
   state.map = state.mode === 'select' ? canvas.map : undefined
-  state.hint = (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
-  state.progress = isCanvas() ? canvas.progress : gesture.progress
+  state.hint = autoHint || (isCanvas() ? canvas.hint : gesture.hint) || prompts[state.mode]
+  state.progress = autoHint ? actionHold.progress : isCanvas() ? canvas.progress : gesture.progress
   figma.ui.postMessage(encode(++seq, state))
 }
 function stop() {
   clear()
+  state.handsFree = false
+  lastCommand = ''
+  pairedAt = 0
   state.active = false
   state.tracking = false
   state.frameTime = undefined
@@ -115,7 +128,7 @@ function stop() {
 }
 function refresh() {
   state.target = inspect(state.mode, state.axis)
-  if (state.target.reason && state.active) stop()
+  if (state.target.reason && state.active && !state.handsFree) stop()
 }
 function interrupt(message?: string) {
   const hadDraft = !!snap
@@ -136,6 +149,9 @@ function fail(e: unknown) {
   render()
 }
 function lose(resetGesture = true) {
+  actionHold.reset()
+  autoHint = ''
+  pointedAt = 0
   if (resetGesture) gesture.lost()
   canvas.reset()
   state.tracking = false
@@ -148,12 +164,112 @@ function expire() {
     clear()
     last = 0
     if (hadDraft) {
+      if (state.handsFree) lastCommand = 'lost'
       refresh()
       notice('Рука потеряна. Повтори жест')
     }
     return true
   }
   return false
+}
+function route(m: Frame): Frame | undefined {
+  const { hands, time } = m
+  const [h] = hands
+  autoHint = ''
+  if (hands.length === 2) pairedAt = time
+  const ids = hands.map((x) => x.id).join(',')
+  const fist = hands.length === 1 && h.pose === 'fist'
+  const parent = !snap && hands.length === 2 && hands.every((x) => x.pose === 'point')
+  if (fist || parent) {
+    const command = fist ? 'pause' : 'parent'
+    if (!snap) last = time
+    if (lastCommand === command) return
+    autoHint = fist ? 'Удержи кулак для паузы' : 'Удержи оба пальца для выбора родителя'
+    if (fist && snap && !gesture.start.some((s) => s.id === h.id)) {
+      lose()
+      return
+    }
+    if (fist && snap) gesture.interruptRelease()
+    if (snap) autoHint = 'Удержи кулак, чтобы отменить'
+    if (actionHold.check(command + ids, time, fist && snap ? 320 : 700)) {
+      if (fist && snap) {
+        clear()
+        refresh()
+        notice('Изменение отменено', 650)
+        return
+      }
+      if (fist) {
+        stop()
+        refresh()
+        notice('Пауза. Покажи ладонь для старта')
+      } else {
+        clear()
+        canvas.parent()
+        refresh()
+        lastCommand = command
+      }
+    }
+    return
+  }
+  if (lastCommand === 'lost') {
+    if (!actionHold.check(hands.every((x) => x.pose === 'open') ? 'return' + ids : '', time, 200)) {
+      autoHint = 'Раскрой ладонь для нового захвата'
+      return
+    }
+  }
+  if (
+    (lastCommand === 'pick' || lastCommand === 'release') &&
+    hands.some((x) => x.pose === 'pinch' || x.pose === 'other')
+  ) {
+    autoHint = lastCommand === 'pick' ? 'Отпусти щипок. Следующий двигает слой' : 'Отпусти второй щипок'
+    return
+  }
+  lastCommand = ''
+  actionHold.reset()
+  if (snap) return m
+  const mode = toolFor(hands)
+  // Когда вторая кисть закрыта на несколько кадров, первый щипок
+  // не должен начать двигать объект вместо изменения размера.
+  if (mode === 'move' && time - pairedAt < 200) {
+    gesture.reset()
+    autoHint = 'Для размера удерживай оба щипка'
+    return
+  }
+  if (mode === 'select') pointedAt = time
+  if (state.mode === 'select' && pointedAt && time - pointedAt <= 350 && mode === 'move') {
+    // Щипок после указания предназначен только для выбора. Пустое попадание
+    // не должно сдвигать предыдущую цель.
+    canvas.select(m)
+    pointedAt = 0
+    lastCommand = 'pick'
+    refresh()
+    return
+  }
+  if (!mode) {
+    if (gesture.phase === 'hold') gesture.reset()
+    if (isCanvas() && time - pointedAt > 350) canvas.reset()
+    return
+  }
+  if (
+    mode !== state.mode &&
+    !(gesture.phase === 'hold' && h.pose === 'two' && ['gap', 'padding', 'radius'].includes(state.mode))
+  ) {
+    const correction = mode === 'browse' || mode === 'move' ? fineUntil : 0
+    clear()
+    fineUntil = correction
+    if (mode !== 'browse') notice()
+    state.mode = mode
+    if (mode === 'select') pointedAt = time
+    state.step = defaultSteps[mode]
+    state.axis = 'all'
+    refresh()
+  }
+  if (state.target.reason) {
+    autoHint = state.target.reason
+    return
+  }
+  if (mode === 'rotate') return { ...m, hands: hands.filter((x) => x.pose === 'pinch') }
+  return m
 }
 function frame(m: Frame) {
   const age = Date.now() - m.time
@@ -171,6 +287,11 @@ function frame(m: Frame) {
     return
   }
   state.tracking = true
+  if (state.handsFree) {
+    const input = route(m)
+    if (!input) return
+    m = input
+  }
   if (isCanvas()) {
     if (state.mode === 'browse') {
       canvas.browse(m, figma.viewport)
@@ -188,6 +309,7 @@ function frame(m: Frame) {
     b.width * scale,
     b.height * scale,
     snap?.target.box.width,
+    !!state.handsFree,
   )
   if (kind === 'regrip') state.tx = undefined
   if (kind === 'uncertain') return
@@ -214,6 +336,16 @@ function frame(m: Frame) {
   if (snap && (kind === 'preview' || kind === 'capture')) {
     const next = preview(snap, gesture.change)
     state.preview = next
+    if (state.handsFree && !moving && gesture.phase === 'drag') {
+      gesture.hint =
+        state.mode === 'copy'
+          ? 'Опусти большой палец и раскрой ладонь для копии'
+          : ['gap', 'padding', 'radius'].includes(state.mode)
+            ? 'Меняй расстояние пальцами. Раскрой ладонь для записи'
+            : state.mode === 'rotate'
+              ? 'Поверни кисть. Отпусти щипок для записи'
+              : 'Разведи кисти. Отпусти щипки для записи'
+    }
     if (moving && next.box) {
       moving.update(next.box)
       if (gesture.phase === 'review') {
@@ -232,16 +364,23 @@ function frame(m: Frame) {
       return
     }
     if (gesture.phase === 'review') {
+      if (state.handsFree && state.mode === 'size' && m.hands.some((h) => h.pose === 'pinch')) {
+        lastCommand = 'release'
+      }
       // После нового захвата старый клик из очереди UI больше не действителен.
-      if (next.changed) state.tx = ++approval
-      else {
-        clear(true)
+      if (next.changed) {
+        state.tx = ++approval
+        if (state.handsFree) {
+          autoHint = 'Применяю изменение…'
+          void confirm(state.tx, true).catch(fail)
+        }
+      } else {
+        clear(!state.handsFree)
         notice('Значение не изменилось. Повтори жест', 1300)
       }
     }
   }
-  // События Plugin API не сообщают, какой файл Desktop сейчас на переднем плане.
-  // Жест фиксирует намерение, а право на запись даёт действие в исходном iframe.
+  // В ручном режиме кулак не даёт права на запись.
   if (kind === 'confirm') void confirm(state.tx, false)
 }
 async function confirm(tx: number | undefined, local: boolean) {
@@ -279,7 +418,7 @@ async function confirm(tx: number | undefined, local: boolean) {
         Date.now() - last <= 200 &&
         figma.viewport.zoom === zoom,
     )
-    clear(true)
+    clear(!state.handsFree)
     refresh()
     canvas.invalidate()
     notice(
@@ -315,7 +454,21 @@ async function handle(m: Command) {
     case 'compact':
       figma.ui.resize(328, m.compact ? 128 : 480)
       return
+    case 'handsFree':
+      if (!state.ready || busy || state.active) return
+      clear()
+      notice()
+      state.handsFree = true
+      state.mode = 'browse'
+      state.step = 1
+      state.axis = 'all'
+      state.active = true
+      state.frameTime = undefined
+      started = Date.now()
+      refresh()
+      break
     case 'mode':
+      state.handsFree = false
       clear()
       notice()
       state.mode = m.mode
@@ -330,6 +483,7 @@ async function handle(m: Command) {
         refresh()
         break
       }
+      state.handsFree = false
       clear()
       notice()
       if (node.id !== figma.currentPage.selection[0]?.id) figma.currentPage.selection = [node]
@@ -357,8 +511,12 @@ async function handle(m: Command) {
     case 'hidden':
     case 'blur':
       if (!state.active) return
-      if (m.type === 'blur' && state.mode !== 'move') return
-      if (state.mode === 'browse') {
+      if (m.type === 'blur' && state.mode !== 'move' && !state.handsFree) return
+      if (state.handsFree) {
+        stop()
+        refresh()
+        notice('Пауза. Вернись в панель и покажи ладонь', 2000)
+      } else if (state.mode === 'browse') {
         // От скрытой панели нет кадров. При возврате нужен новый захват ладони.
         lose()
         last = 0
@@ -386,6 +544,7 @@ async function handle(m: Command) {
       if (state.mode === 'select') canvas.parent()
       break
     case 'apply':
+      if (state.handsFree) return
       await confirm(m.tx, true)
       break
     case 'frame':
@@ -399,7 +558,8 @@ async function handle(m: Command) {
       }
       if (busy) {
         if (m.time > (state.frameTime || 0)) {
-          if (m.time - last > 200 || !gesture.hasHands(m.hands)) lose()
+          const present = gesture.hasHands(m.hands)
+          if (m.time - last > 200 || !present) lose()
           else if (state.tracking) last = m.time
         }
         return

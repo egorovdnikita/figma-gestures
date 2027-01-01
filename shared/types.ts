@@ -49,6 +49,7 @@ export type Command =
         | 'paired'
         | 'ready'
         | 'start'
+        | 'handsFree'
         | 'pause'
         | 'cancel'
         | 'parent'
@@ -64,6 +65,7 @@ export type Command =
 export interface State {
   type: 'state'
   frameTime?: number
+  handsFree?: boolean
   active: boolean
   ready: boolean
   tracking: boolean
