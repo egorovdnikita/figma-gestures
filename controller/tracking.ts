@@ -311,11 +311,12 @@ export class Tracker {
         missed: false,
         lastPinch: pose === 'pinch' ? at : jitter ? lastPinch : undefined,
       })
-      // Для выбора границы центральных 80% соответствуют краям viewport.
-      // Для перемещения и навигации сохраняем исходный масштаб кадра.
+      // У вытянутого пальца запястье ниже кончика. Оставляем под ним 42%
+      // кадра даже у нижнего края меню, клавиатуры и миниатюры холста.
+      // Масштаб щипка, ладони и координаты схемы кисти не меняются.
       const { x, y } =
         pose === 'point'
-          ? { x: clamp((points[8].x - 0.1) / 0.8), y: clamp((points[8].y - 0.1) / 0.8) }
+          ? { x: clamp((points[8].x - 0.26) / 0.48), y: clamp((points[8].y - 0.14) / 0.44) }
           : pose === 'pinch'
             ? { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2 }
             : points[9]

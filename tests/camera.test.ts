@@ -337,18 +337,62 @@ test('Кулак, смена руки и неоднозначные точки �
   assert.notEqual(detect(tracker, input, 300).hand.pose, 'pinch')
 })
 
-test('Для выбора зеркальный кончик пальца покрывает весь viewport в активных 80% кадра', () => {
+function pointingAt(x: number, y: number) {
   const input = hand()
   fold(input, 12, 16, 20)
-  input.points[8] = { x: 0.25, y: 0.25 }
-  const h = detect(new Tracker(), input).hand
-  assert.equal(h.pose, 'point')
-  near(h.x, 0.8125)
-  near(h.y, 0.1875)
-  input.points[8] = { x: 0.95, y: 0.05 }
-  const edge = detect(new Tracker(), input).hand
-  near(edge.x, 0)
-  near(edge.y, 0)
+  const dx = 1 - x - input.points[8].x
+  const dy = y - input.points[8].y
+  for (const p of input.points) {
+    p.x += dx
+    p.y += dy
+  }
+  return input
+}
+
+test('Указатель достаёт до углов миниатюры с запястьем в кадре. Схема руки остаётся на месте', () => {
+  for (const [x, y, u, v] of [
+    [0.26, 0.14, 0, 0],
+    [0.74, 0.14, 1, 0],
+    [0.5, 0.36, 0.5, 0.5],
+    [0.26, 0.58, 0, 1],
+    [0.74, 0.58, 1, 1],
+    [0.8, 0.61, 1, 1],
+    [0.2, 0.09, 0, 0],
+  ]) {
+    const { hand: h, points } = detect(new Tracker(), pointingAt(x, y))
+    assert.equal(h.pose, 'point')
+    near(h.x, u)
+    near(h.y, v)
+    near(points[8].x, x)
+    near(points[8].y, y)
+    assert.ok(points[0].y < 1)
+  }
+})
+
+test('Все плитки и клавиши доступны в средней части кадра на камерах 16:9 и 4:3', async () => {
+  const { PaletteGesture } = await import('../plugin/main/palette')
+  for (const width of [1280, 960]) {
+    for (const [cols, rows] of [
+      [3, 3],
+      [7, 6],
+    ]) {
+      const palette = new PaletteGesture({ x: 0, y: 0, width: 800, height: 600 })
+      if (cols === 7) Object.assign(palette.view, { phase: 'type', keyboard: 'ru', tool: 'text' })
+      const tracker = new Tracker()
+      let time = 0
+      for (let i = 0; i < rows * cols; i++) {
+        const x = 0.26 + (0.48 * ((i % cols) + 0.5)) / cols
+        const y = 0.14 + (0.44 * (Math.floor(i / cols) + 0.5)) / rows
+        const input = pointingAt(x, y)
+        for (let n = 0; n < 12; n++) {
+          const [{ hand }] = tracker.update([input], width, 720, (time += 33))
+          assert.equal(hand.pose, 'point')
+          palette.update({ time, hands: [hand] })
+        }
+        assert.equal(palette.view.index, i)
+      }
+    }
+  }
 })
 
 test('Калибровка и Интервал от сырых точек кисти до замороженного шага и одного подтверждения', async () => {

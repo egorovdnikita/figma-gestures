@@ -6,7 +6,17 @@ import { toPage } from './canvas'
 const aim = 'Укажи на команду и сделай щипок. Кулак — выход'
 type Point = { x: number; y: number }
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
-const cell = (n: number, count: number) => Math.min(count - 1, Math.floor(n * count))
+// Когда палец начинает сгибаться, оставляем небольшой запас у границы
+// уже выбранной ячейки. Маркер остаётся внутри подсвеченной плитки.
+function cell(n: number, count: number, previous?: number) {
+  const pos = clamp(n) * count
+  const index =
+    previous !== undefined && Math.abs(pos - previous - 0.5) <= 0.62
+      ? previous
+      : Math.min(count - 1, Math.floor(pos))
+  const inset = count === 3 ? 0.14 : 0.25
+  return { index, cursor: (index + Math.min(1 - inset, Math.max(inset, pos - index))) / count }
+}
 const openHand = 'Раскрой ладонь для записи. Кулак — отмена'
 export type Choice = { tool: Item; box?: Box; content: string }
 
@@ -178,17 +188,29 @@ export class PaletteGesture {
     }
     if (h.pose === 'point') {
       this.latched = false
-      if (this.point?.id !== h.id || time - this.point.at > 160) this.samples = []
+      if (this.point?.id !== h.id || time - this.point.at > 160) {
+        this.samples = []
+        this.point = undefined
+      }
       this.samples.push(h)
       if (this.samples.length > 3) this.samples.shift()
       const mid = (k: 'x' | 'y') =>
         this.samples.map((p) => p[k]).sort((a, b) => a - b)[Math.floor(this.samples.length / 2)]
-      const p = { x: clamp(mid('x')), y: clamp(mid('y')) }
+      const p = { x: mid('x'), y: mid('y') }
+      let index = 0
+      if (v.phase !== 'place') {
+        const cols = v.phase === 'type' ? 7 : 3
+        const rows = v.phase === 'type' ? 6 : 3
+        const prev = this.point?.index
+        const col = cell(p.x, cols, prev === undefined ? undefined : prev % cols)
+        const row = cell(p.y, rows, prev === undefined ? undefined : Math.floor(prev / cols))
+        index = row.index * cols + col.index
+        p.x = col.cursor
+        p.y = row.cursor
+      }
       v.cursor = p
-      const cols = v.phase === 'type' ? 7 : 3
-      const index = v.phase === 'place' ? 0 : cell(p.y, v.phase === 'type' ? 6 : 3) * cols + cell(p.x, cols)
       v.index = v.phase === 'place' ? undefined : index
-      if (this.point?.index !== index || this.point.id !== h.id) this.point = undefined
+      if (this.point?.index !== index) this.point = undefined
       if (this.point || this.hold.check('aim' + h.id + '/' + index, time, 100)) {
         this.point = { id: h.id, at: time, index, cursor: p }
         v.progress = 0
