@@ -93,6 +93,16 @@ export class Gesture {
   hasHands(hands: Hand[]) {
     return this.start.every((h) => hands.some((current) => current.id === h.id))
   }
+  canJoin({ time, hands }: Frame) {
+    return (
+      this.phase === 'drag' &&
+      !this.frozen &&
+      this.start.length === 1 &&
+      this.hasHands(hands) &&
+      time - this.since <= 900 &&
+      distance(hands) >= 0.08
+    )
+  }
   private sample(spread: number) {
     this.samples.push(spread)
     if (this.samples.length > 3) this.samples.shift()

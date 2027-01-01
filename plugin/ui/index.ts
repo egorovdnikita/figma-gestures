@@ -67,6 +67,7 @@ let state: State | undefined
 // в списке явно переключает следующий запуск на ручной режим.
 let autoStart = true
 let gripHint = ''
+let gripCount = ''
 let session: Session = { stage: 'connecting' }
 let compact = false
 
@@ -215,11 +216,14 @@ function sample(s: Sample) {
   if (session.stage !== 'ready' || !state?.ready || document.hidden) return
   const focused = document.hasFocus()
   const pinches = hands.filter((h) => h.pose === 'pinch').length
+  gripCount = hands.length
+    ? (hands.length === 1 ? '1 кисть' : '2 кисти') + ' · ' + ['0 щипков', '1 щипок', '2 щипка'][pinches]
+    : 'Кистей нет'
   gripHint =
     hands.length === 2 && pinches === 2
       ? 'Размер · оба щипка. Удержи 0,2 с'
       : hands.length === 2 && pinches === 1
-        ? 'Один щипок. Для размера сожми вторую руку'
+        ? 'Для размера сделай второй щипок'
         : hands.length === 2
           ? 'Ладони — масштаб. Два щипка — размер слоя'
           : ''
@@ -399,7 +403,8 @@ function readout(s: State) {
   get('progress').firstElementChild!.setAttribute('style', 'transform:scaleX(' + progress + ')')
   if (!compact) diagram(s)
   text('toggle', active ? 'Пауза' : autoStart ? 'Начать авто' : 'Начать')
-  if (requested && !compact) text('layerType', names[mode])
+  if (s.handsFree && ['browse', 'move', 'rotate', 'size'].includes(mode)) text('layerType', gripCount)
+  else if (requested && !compact) text('layerType', names[mode])
   button('toggle').disabled = !active && !autoStart && !!target.reason
   button('toggle').classList.toggle(
     'primary',
@@ -441,6 +446,7 @@ const link = connection(
     if (next.stage === 'calibration' || next.stage === 'offline') {
       autoStart = true
       gripHint = ''
+      gripCount = ''
       resetHands()
       tracker = new Tracker()
       requested = false

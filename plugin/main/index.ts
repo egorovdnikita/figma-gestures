@@ -224,15 +224,37 @@ function route(m: Frame): Frame | undefined {
     autoHint = lastCommand === 'pick' ? 'Отпусти щипок. Следующий двигает слой' : 'Отпусти второй щипок'
     return
   }
+  const mode = toolFor(hands)
+  if (!snap && mode === 'move' && (lastCommand === 'partial' || time - pairedAt < 200)) {
+    // При потере второй кисти во время захвата не превращаем тот же
+    // непрерывный щипок в перенос, даже если рука пропала надолго.
+    lastCommand = 'partial'
+    gesture.reset()
+    autoHint = 'Верни второй щипок или раскрой ладонь'
+    return
+  }
   lastCommand = ''
+  // Vision может распознать второй щипок позже первого. Пока захват
+  // формируется, замораживаем перенос и ждём устойчивой пары с исходной кистью.
+  if (snap && mode === 'size' && (state.mode === 'move' || state.mode === 'rotate') && gesture.canJoin(m)) {
+    gesture.interruptRelease()
+    if (!actionHold.check('size' + ids, time, 100)) {
+      autoHint = 'Вижу два щипка. Удержи для размера'
+      return
+    }
+    if (!(moving ? moving.current() : isCurrent(snap))) {
+      interrupt('Объект изменился. Начни жест заново')
+      return
+    }
+    // clear возвращает исходную позицию без commitUndo. Размер пройдёт
+    // штатную проверку цели и захватится по свежим точкам обеих рук.
+    clear()
+  }
   actionHold.reset()
   if (snap) return m
-  const mode = toolFor(hands)
-  // Когда вторая кисть закрыта на несколько кадров, первый щипок
-  // не должен начать двигать объект вместо изменения размера.
-  if (mode === 'move' && time - pairedAt < 200) {
+  if (state.mode === 'size' && (mode === 'move' || mode === 'rotate')) {
     gesture.reset()
-    autoHint = 'Для размера удерживай оба щипка'
+    autoHint = 'Верни второй щипок или раскрой ладонь'
     return
   }
   if (mode === 'select') pointedAt = time
