@@ -829,3 +829,20 @@ test('Ладонь за краем продолжает обзор, слабая
   feed(4, grip, 15, [0])
   assert.deepEqual(tracker.partials, [])
 })
+
+test('Единичный пропуск у края · видимый щипок восстанавливает перенос без возвращения запястья', async () => {
+  const { tracker, h, feed } = await edgeScene()
+  const grip = example(pinch)
+  feed(12, grip, 278)
+  feed(8, grip, 320)
+  const y = h.card.y
+  feed(1, grip, 320, [8])
+  assert.ok(h.state.edgeRemaining)
+  feed(9, grip, 340)
+  assert.equal(tracker.partials.length, 1)
+  assert.equal(h.state.edgeRemaining, undefined)
+  assert.equal(h.card.y, y)
+  feed(10, grip, 360)
+  assert.ok(h.card.y > y)
+  assert.equal(h.commits, 0)
+})

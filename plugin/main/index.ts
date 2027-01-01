@@ -395,7 +395,6 @@ function frame(m: Frame & { edgeIds?: number[]; partial?: true }) {
   if (m.partial) {
     const continuing =
       snap &&
-      !edgeUntil &&
       gesture.phase === 'drag' &&
       gesture.start.every((h) => m.hands.some((p) => p.id === h.id && p.pose === h.pose)) &&
       ['move', 'size', 'rotate', 'gap', 'padding', 'radius'].includes(state.mode)

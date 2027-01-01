@@ -338,12 +338,15 @@ export class Tracker {
     if (continuous && !this.overlap && !duplicate && this.calibration.ready) {
       for (const { side, points } of fragments) {
         const prior = this.tracks.get(side)
-        if (!prior || prior.missed || at - prior.at > 160) continue
+        // Короткий провал у границы не требует показывать запястье заново.
+        // Сам захват восстановит Gesture только после устойчивой серии.
+        if (!prior || (prior.missed && !prior.edge) || at - prior.at > 160) continue
         const next = continueHand(points, prior, width, height, at - prior.at, this.calibration.pinchRange[1])
         if (!next) continue
         this.partials.push(next)
         active.set(side, {
           ...prior,
+          missed: false,
           fragment: next.points,
           edge: next.edge,
           at,
