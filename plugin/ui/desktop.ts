@@ -164,22 +164,30 @@ export function desktopUI(s: State, count: number, hint: string) {
     else if (dParent(s)) subtitle = 'Два указательных выберут ' + dParent(s)
     else subtitle = 'Наведи кольцо на слой'
   }
-  if (mode === 'browse') subtitle = count > 1 ? 'Сведи или разведи ладони' : 'Ладонь — обзор, палец — выбор'
+  if (mode === 'browse')
+    subtitle =
+      count > 1
+        ? 'Сведи или разведи ладони'
+        : count
+          ? 'Двигай холст открытой ладонью'
+          : 'Укажи пальцем на слой'
+  if (s.hint.startsWith('Удержи ') || s.hint.startsWith('Раскрой ладонь перед')) subtitle = s.hint
   if (s.preview) {
     if (mode === 'move') subtitle = 'Отпусти щипок, чтобы закончить'
     if (['gap', 'padding', 'radius'].includes(mode)) subtitle = 'Веди кисть вверх или вниз'
   }
-  if (p) {
-    heading = p.tool === 'text' ? 'Размещение текста' : p.tool ? titles[p.tool] : 'Создание'
+  if (p?.tool === 'text') {
+    heading = 'Текст · ' + (p.content || '')
+    subtitle = count > 1 ? 'Оставь одну руку в кадре' : p.hint
+  } else if (p) {
+    heading = p.tool ? titles[p.tool] : 'Создание'
     subtitle = p.suspended
       ? 'Повтори щипок для продолжения'
       : p.phase === 'drag'
-        ? p.tool === 'text'
-          ? 'Раскрой ладонь, чтобы создать'
-          : 'Тяни для размера · ладонь создаёт'
+        ? 'Тяни за угол до нужного размера'
         : p.armed
-          ? 'Сделай щипок в нужном месте'
-          : 'Укажи место на холсте'
+          ? 'Сделай щипок в начальной точке'
+          : 'Укажи первый угол на холсте'
   }
   if (s.target.reason && !p) subtitle = s.target.reason
   if (s.notice && !p) subtitle = s.notice
@@ -194,7 +202,7 @@ export function desktopUI(s: State, count: number, hint: string) {
   set('toolTitle', heading)
   set('toolHint', subtitle)
   el('toolInfo').title = heading + '\n' + subtitle
-  icon(el('toolIcon'), p ? 'place' : mode)
+  icon(el('toolIcon'), p?.tool === 'text' ? 'type' : p ? 'place' : mode)
   el('toolPause').setAttribute('aria-label', s.active || s.handsFree ? 'Пауза' : 'Продолжить')
   el('toolPause').title = s.active || s.handsFree ? 'Пауза' : 'Продолжить'
   el('toolPause').classList.toggle('paused', !s.active && !s.handsFree)

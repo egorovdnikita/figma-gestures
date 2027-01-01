@@ -47,7 +47,9 @@ if [[ -e "$app" ]]; then mv "$app" "$old/previous";fi
 mv "$stage" "$app"
 launch(){
   rm -f "$folder/service" "$folder/login"
-  open -g "$app" --args --register
+  # После stop_owned Launch Services ещё может помнить завершённый процесс (−600).
+  # При ошибке запуска оставляем проверку готовности и откат установщику.
+  open -g -n "$app" --args --register || return 0
   for i in {1..80};do if [[ -f "$folder/service" ]];then break;fi;sleep .15;done
 }
 launch

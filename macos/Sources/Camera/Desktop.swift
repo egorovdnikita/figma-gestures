@@ -71,6 +71,7 @@ struct DesktopView {
   var line: NSColor { d.dark ? rgb(0x444444) : rgb(0xE6E6E6) }
   var numeric: Bool { d.phase == 0 && d.mode >= 6 && !d.blocked }
   var choosing: Bool { d.phase == 0 && d.mode == 1 }
+  var placingText: Bool { d.phase == 4 && d.shape == 5 }
   var dialog: Bool { (1...3).contains(d.phase) }
   func number(_ n: Double) -> String {
     String(format: "%.2f", n).replacingOccurrences(
@@ -144,7 +145,9 @@ struct DesktopView {
       c.restoreGState()
     }
     if !dialog && !idle { preview() }
-    if !dialog && idle && width >= 876 && (numeric || d.phase >= 4 || !d.local.isEmpty) {
+    if !dialog && !placingText && idle && width >= 876
+      && (numeric || d.phase >= 4 || !d.local.isEmpty)
+    {
       let w: CGFloat = numeric ? 204 : 240
       let h: CGFloat = numeric ? 192 : d.phase >= 4 ? 92 : 153
       panel(width - w - 24, 24, w, h) {
@@ -379,7 +382,15 @@ extension DesktopView {
         label(note, left, h / 2 + 8, x + itemWidth - left - 4, active ? .white : muted)
         c.restoreGState()
       }
-      if choosing {
+      if placingText {
+        let ready = d.armed
+        item(8, 176, ["point"], "Укажи место", "Один палец", !ready)
+        item(190, 198, ["open"], "Разместить", "Раскрой ладонь", ready)
+        item(394, 166, ["fist"], "Отмена", "Сожми кулак")
+        if ready && d.progress > 0 {
+          fill(CGRect(x: 202, y: 69, width: 174 * d.progress, height: 2), .white, 1)
+        }
+      } else if choosing {
         item(8, 158, ["point"], "Навести", "Укажи на слой", !d.holding && !a.armed)
         item(172, 172, ["pinch"], "Выбрать", "Короткий щипок", a.armed)
         item(350, 210, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent)
@@ -567,19 +578,35 @@ extension DesktopView {
   }
 
   func placement() {
+    if placingText {
+      guard d.cursor.count == 2 else { return }
+      // Верхний конец каретки совпадает с началом текстового слоя в Figma.
+      let x = d.cursor[0].rounded()
+      let y = d.cursor[1].rounded()
+      let h = max(16, min(56, (29 * d.zoom).rounded()))
+      let color = d.armed ? blue : rgb(0x767676)
+      for pass in [true, false] {
+        let pad: CGFloat = pass ? 1.5 : 0
+        let ink: NSColor = pass ? .white : color
+        fill(CGRect(x: x - 1 - pad, y: y - pad, width: 2 + 2 * pad, height: h + 2 * pad), ink, 1)
+        for edge in [y, y + h - 2] {
+          fill(
+            CGRect(x: x - 6 - pad, y: edge - pad, width: 12 + 2 * pad, height: 2 + 2 * pad), ink, 1)
+        }
+      }
+      return
+    }
     if width >= 876 {
       let r = d.draft.rect
       panel(width - 264, 24, 240, 92) {
         label(
           d.phase == 4
-            ? "Начало" : d.holding ? "Размер сохранён" : d.shape == 5 ? "Текст" : "Размер",
+            ? "Начало" : d.holding ? "Размер сохранён" : "Размер",
           12, 20, 216, nil, 12, true)
         fill(CGRect(x: 0, y: 40, width: 240, height: 1), line)
         if d.phase == 4 {
           label(
             d.armed ? "Сделай щипок в этой точке" : "Укажи место на холсте", 12, 66, 216, muted, 12)
-        } else if d.shape == 5 {
-          label(d.holding ? "Повтори щипок" : "Веди кисть, чтобы сдвинуть", 12, 66, 216, muted, 12)
         } else {
           for i in 0..<2 {
             let x = CGFloat(12 + i * 112)

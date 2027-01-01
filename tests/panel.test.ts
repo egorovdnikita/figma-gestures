@@ -243,3 +243,13 @@ test('Подсказка повторяет клавишу и предлагае
     }
   }
 })
+
+test('Размещение текста · одна подсказка для каждого шага без щипка', async () => {
+  const { menuCue } = await import('../plugin/ui/feedback')
+  const p = { menu: 'main' as const, phase: 'place' as const, tool: 'text' as const, hint: '', progress: 0 }
+  assert.equal(menuCue(p, 1)[0], 'point')
+  assert.equal(menuCue({ ...p, armed: true }, 1)[0], 'open')
+  for (const armed of [undefined, true] as const)
+    assert.doesNotMatch(menuCue({ ...p, armed }, 1).join(' '), /щип/i)
+  assert.equal(menuCue({ ...p, tool: 'rect', armed: true }, 1)[0], 'pinch')
+})

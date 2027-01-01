@@ -17,6 +17,8 @@ function cell(n: number, count: number, previous?: number) {
   const inset = count === 3 ? 0.14 : 0.25
   return { index, cursor: (index + Math.min(1 - inset, Math.max(inset, pos - index))) / count }
 }
+const pointText = 'Укажи, где начнётся текст'
+const openText = 'Раскрой ладонь, чтобы разместить'
 const openHand = 'Раскрой ладонь для записи. Кулак — отмена'
 export type Choice = { tool: Item; box?: Box; content: string }
 
@@ -45,6 +47,7 @@ export class PaletteGesture {
   lost() {
     this.resume.reset()
     this.view.suspended = undefined
+    if (this.view.phase === 'place' && this.view.tool === 'text') this.view.hint = pointText
     this.hold.reset()
     this.release.reset()
     this.point = undefined
@@ -91,7 +94,7 @@ export class PaletteGesture {
           return
         }
         v.phase = v.tool === 'text' ? 'place' : 'confirm'
-        v.hint = v.phase === 'place' ? 'Укажи место для текста и сделай щипок' : openHand
+        v.hint = v.phase === 'place' ? pointText : openHand
       } else if (content.length < 512)
         v.content = content + (key === 'Пробел' ? ' ' : v.upper ? key.toUpperCase() : key)
       return
@@ -132,7 +135,7 @@ export class PaletteGesture {
     this.samples = []
     this.hold.reset()
     v.phase = 'drag'
-    v.hint = v.tool === 'text' ? openHand : 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
+    v.hint = 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
     v.index = undefined
     v.progress = 0
     this.move(h)
@@ -152,29 +155,46 @@ export class PaletteGesture {
     drag.delta = { x, y }
     const dx = x * this.bounds.width,
       dy = y * this.bounds.height
-    const text = v.tool === 'text'
-    const fixed = text || !drag.stretched
-    const width = fixed
-      ? text
-        ? Math.min(800, Math.max(28, (v.content?.length || 1) * 14))
-        : v.tool === 'frame'
-          ? 320
-          : 100
-      : Math.max(4, Math.min(10000, Math.round(Math.abs(dx) / 4) * 4))
-    const height = fixed
-      ? text
-        ? 30
-        : v.tool === 'frame'
-          ? 200
-          : 100
-      : Math.max(4, Math.min(10000, Math.round(Math.abs(dy) / 4) * 4))
+    const size = (value: number, initial: number) =>
+      drag.stretched ? Math.max(4, Math.min(10000, Math.round(Math.abs(value) / 4) * 4)) : initial
+    const width = size(dx, v.tool === 'frame' ? 320 : 100)
+    const height = size(dy, v.tool === 'frame' ? 200 : 100)
     v.draft = {
-      x: Math.round(start.x + (text ? dx : !fixed && dx < 0 ? -width : 0)),
-      y: Math.round(start.y + (text ? dy : !fixed && dy < 0 ? -height : 0)),
+      x: Math.round(start.x - (drag.stretched && dx < 0 ? width : 0)),
+      y: Math.round(start.y - (drag.stretched && dy < 0 ? height : 0)),
       width,
       height,
     }
     v.cursor = undefined
+  }
+  // Точка принадлежит указательному пальцу. При раскрытии кисти трекер
+  // переходит на центр ладони, поэтому её координаты здесь не используем.
+  private placeText(h: Hand, time: number): Choice | undefined {
+    const p = this.point,
+      v = this.view
+    if (!p || p.id !== h.id || time - p.at > 600) {
+      this.lost()
+      return
+    }
+    v.armed = true
+    v.hint = openText
+    if (h.pose !== 'open') {
+      this.release.reset()
+      v.progress = 0
+      if (time - p.at > 350) this.lost()
+      return
+    }
+    if (this.release.check('text' + h.id, time, 160)) {
+      const pos = toPage(this.bounds, p.cursor)
+      const content = v.content!
+      this.lost()
+      return {
+        tool: 'text',
+        content,
+        box: { x: Math.round(pos.x), y: Math.round(pos.y), width: 0, height: 0 },
+      }
+    }
+    v.progress = this.release.progress
   }
   update({ hands, time }: Frame): Choice | 'cancel' | undefined {
     const v = this.view
@@ -182,8 +202,10 @@ export class PaletteGesture {
     if (this.lastInput && time - this.lastInput > 200) this.lost()
     this.lastInput = time
     if (this.drag && time - this.drag.last > 2500) this.lost()
+    const text = v.phase === 'place' && v.tool === 'text'
     if (hands.length !== 1) {
-      if (this.drag) {
+      if (text) this.lost()
+      else if (this.drag) {
         this.hold.reset()
         this.suspend()
       } else if (v.phase === 'place' && hands.length === 0 && this.point && time - this.point.at <= 350) {
@@ -194,6 +216,7 @@ export class PaletteGesture {
     }
     const h = hands[0]
     if (h.pose === 'fist') {
+      if (text) v.hint = 'Удержи кулак для отмены'
       if (this.drag) this.suspend()
       else if (v.phase === 'confirm') this.lost()
       this.release.reset()
@@ -203,6 +226,7 @@ export class PaletteGesture {
       v.progress = this.hold.progress
       return
     }
+    if (text && h.pose !== 'point') return this.placeText(h, time)
     if (v.phase === 'drag' || v.phase === 'confirm') {
       this.hold.reset()
       const drag = this.drag
@@ -216,7 +240,7 @@ export class PaletteGesture {
         drag.trail = [drag.delta, drag.delta]
         drag.last = time
         v.suspended = undefined
-        v.hint = v.tool === 'text' ? openHand : 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
+        v.hint = 'Тяни щипок для размера. Раскрой ладонь, чтобы создать'
         return
       }
       if (h.id !== this.author) {
@@ -244,13 +268,16 @@ export class PaletteGesture {
       return
     }
     if (h.pose === 'point') {
+      this.release.reset()
+      if (text) v.hint = pointText
       this.latched = false
       if (this.point?.id !== h.id || time - this.point.at > 160) {
         this.samples = []
         this.point = undefined
       }
       this.samples.push(h)
-      if (this.samples.length > 3) this.samples.shift()
+      // При сгибании пальца два последних измерения иногда попадают на соседнюю клавишу.
+      if (this.samples.length > (v.phase === 'place' && !text ? 3 : 5)) this.samples.shift()
       const mid = (k: 'x' | 'y') =>
         this.samples.map((p) => p[k]).sort((a, b) => a - b)[Math.floor(this.samples.length / 2)]
       const p = { x: mid('x'), y: mid('y') }
@@ -265,12 +292,17 @@ export class PaletteGesture {
         p.x = col.cursor
         p.y = row.cursor
       }
+      if (text && this.point) {
+        const previous = this.point.cursor
+        if (Math.hypot(p.x - previous.x, p.y - previous.y) < 0.005) Object.assign(p, previous)
+      }
       v.cursor = p
       v.index = v.phase === 'place' ? undefined : index
       if (this.point?.index !== index) this.point = undefined
       if (this.point || this.hold.check('aim' + h.id + '/' + index, time, 100)) {
         this.point = { id: h.id, at: time, index, cursor: p }
         v.armed = true
+        if (text) v.hint = openText
         v.progress = 0
       } else v.progress = this.hold.progress
       return
