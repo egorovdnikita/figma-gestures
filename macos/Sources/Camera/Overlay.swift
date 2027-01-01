@@ -13,15 +13,13 @@ final class AimView: NSView {
     c.saveGState()
     defer { c.restoreGState() }
     c.scaleBy(x: scale, y: scale)
-    if let d = a.desktop {
-      DesktopView(a: a, d: d, c: c, idle: idle).draw()
-      if idle { return }
-      if !d.point { return }
-    }
     let blue = NSColor(srgbRed: 13 / 255, green: 153 / 255, blue: 1, alpha: 1).cgColor
     let white = NSColor.white.cgColor
     let p = a.point
-    if !a.target.isEmpty {
+    let pointing = !idle && (a.desktop?.point ?? true)
+    let hot = a.desktop?.hot ?? -1
+    // Рисуем рамку до ручек, чтобы линия не перечёркивала стрелки.
+    if pointing && hot < 0 && !a.target.isEmpty {
       c.saveGState()
       c.translateBy(x: a.target.minX, y: a.target.minY)
       c.rotate(by: a.angle * .pi / 180)
@@ -38,23 +36,28 @@ final class AimView: NSView {
       c.strokePath()
       c.restoreGState()
     }
-    c.setShadow(
-      offset: CGSize(width: 0, height: -1), blur: 4,
-      color: NSColor.black.withAlphaComponent(0.3).cgColor)
-    let ring = CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)
-    c.setStrokeColor(white)
-    c.setLineWidth(5)
-    c.strokeEllipse(in: ring)
-    c.setShadow(offset: .zero, blur: 0, color: nil)
-    c.setStrokeColor(blue)
-    c.setLineWidth(2.5)
-    c.strokeEllipse(in: ring)
-    c.setFillColor(blue)
-    c.fillEllipse(in: ring.insetBy(dx: 6.5, dy: 6.5))
-    if let hot = a.desktop?.hot, hot >= 0 { return }
-    if a.armed && !a.target.isEmpty {
+    if let d = a.desktop {
+      DesktopView(a: a, d: d, c: c, idle: idle, canvasScale: scale).draw()
+    }
+    guard pointing else { return }
+    if hot < 0 {
+      c.setShadow(
+        offset: CGSize(width: 0, height: -1), blur: 4,
+        color: NSColor.black.withAlphaComponent(0.3).cgColor)
+      let ring = CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)
+      c.setStrokeColor(white)
+      c.setLineWidth(5)
+      c.strokeEllipse(in: ring)
+      c.setShadow(offset: .zero, blur: 0, color: nil)
+      c.setStrokeColor(blue)
+      c.setLineWidth(2.5)
+      c.strokeEllipse(in: ring)
+      c.setFillColor(blue)
+      c.fillEllipse(in: ring.insetBy(dx: 6.5, dy: 6.5))
+    }
+    if hot >= 0 || (a.armed && !a.target.isEmpty) {
       let text = NSAttributedString(
-        string: "Щипок для выбора",
+        string: hot >= 0 ? DesktopView.handleNames[hot] : "Щипок для выбора",
         attributes: [
           .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white,
         ])

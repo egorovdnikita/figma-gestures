@@ -47,6 +47,12 @@ export const menus = {
 } as const
 export type Menu = keyof typeof menus
 export type Item = 'copies' | 'voice' | 'catalog' | (typeof menus)[Menu][number]
+// Схема на плитке и реальное число строк берутся из одного пресета.
+export function presetGrid(tool: Item) {
+  const count = Number(tool.slice(4))
+  const columns = count === 4 ? 2 : count === 12 ? 4 : Math.min(3, count)
+  return { count, columns, gap: 16 }
+}
 export const titles: Record<Item, string> = {
   layout: 'Макет',
   tokens: 'Токены и стили',

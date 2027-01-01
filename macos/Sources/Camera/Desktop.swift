@@ -71,11 +71,31 @@ private let gestures: [String: NSImage] = {
   return result
 }()
 
+// Панель Figma привязана к окну. У холста свой центр из-за разной ширины боковых панелей.
+enum GestureBar {
+  static let width: CGFloat = 588
+  static let height: CGFloat = 72
+  static func frame(_ aim: Aim, scale: CGFloat) -> CGRect {
+    let area = aim.viewport
+    let k = max(0, min(1, (area.width - 24) / width))
+    let w = width * k, h = height * k
+    let center = aim.window.width / (2 * scale) - area.minX
+    let x = min(max(12, center - w / 2), area.width - 12 - w)
+    // Панель инструментов занимает 48 pt с полем 12 pt снизу.
+    return CGRect(x: round(x), y: round(area.height - h - 76), width: w, height: h)
+  }
+}
+
 struct DesktopView {
   let a: Aim
   let d: Desktop
   let c: CGContext
   var idle = false
+  var canvasScale: CGFloat = 1
+  static let handleNames = [
+    "Перенос", "Размер", "Поворот", "Интервал", "Отступы", "Радиус",
+    "Левый край", "Правый край", "Верхний край", "Нижний край",
+  ]
   var width: CGFloat { a.viewport.width }
   var height: CGFloat { a.viewport.height }
   var bg: NSColor { d.dark ? rgb(0x2C2C2C) : .white }
@@ -128,7 +148,7 @@ struct DesktopView {
     c.saveGState()
     c.translateBy(x: round(x), y: round(y))
     let r = CGRect(x: 0, y: 0, width: w, height: h)
-    c.setShadow(offset: CGSize(width: 0, height: -3), blur: 13, color: rgb(0, 0.28).cgColor)
+    c.setShadow(offset: CGSize(width: 0, height: -2), blur: 10, color: rgb(0, d.dark ? 0.23 : 0.14).cgColor)
     fill(r, bg, 12)
     c.setShadow(offset: .zero, blur: 0, color: nil)
     border(r.insetBy(dx: 0.5, dy: 0.5), rgb(d.dark ? 0xffffff : 0, 0.08), 12)
@@ -148,6 +168,10 @@ struct DesktopView {
     c.endTransparencyLayer()
     c.restoreGState()
   }
+  var inspectorY: CGFloat {
+    d.panel.rect.maxX + 12 > width - 264 && d.panel.rect.minY < 180 ? 132 : 24
+  }
+
   func draw() {
     if dialog {
       c.saveGState()
@@ -166,8 +190,8 @@ struct DesktopView {
       && (numeric || d.phase >= 4 || !d.local.isEmpty)
     {
       let w: CGFloat = numeric ? 204 : 240
-      let h: CGFloat = numeric ? 192 : d.phase >= 4 ? 92 : 153
-      panel(width - w - 24, 24, w, h) {
+      let h: CGFloat = numeric ? 192 : d.phase >= 4 ? 92 : 124
+      panel(width - w - 24, inspectorY, w, h) {
         label("Параметры", 12, 20, w - 24, nil, 12, true)
         fill(CGRect(x: 0, y: 40, width: w, height: 1), line)
         label("Жду данные", 12, 66, w - 24, muted)
@@ -184,10 +208,10 @@ extension DesktopView {
     let w: CGFloat = 256
     let h: CGFloat = 212
     let size = CGSize(width: w - 24, height: h - 80)
-    let y: CGFloat = width < 944 && !dialog ? 132 : 24
+    let y: CGFloat = !dialog && d.panel.rect.minX < w + 36 && d.panel.rect.minY < h + 24 ? 132 : 24
     let scale = min(
       1, max(0.38, (height - y - 178) / h),
-      dialog ? max(0.38, ((width - d.panel[2]) / 2 - 32) / w) : 1)
+      dialog ? max(0.38, (d.panel.rect.minX - 36) / w) : 1)
     c.saveGState()
     c.translateBy(x: 24, y: y)
     c.scaleBy(x: scale, y: scale)
@@ -200,16 +224,15 @@ extension DesktopView {
       triangle.line(to: CGPoint(x: 30, y: 24))
       triangle.line(to: CGPoint(x: 25, y: 21))
       triangle.stroke()
-      label("Камера", 38, 20, 52, nil, 12, true)
-      dot(CGPoint(x: 91, y: 20), 7, rgb(0x66D19E))
+      label("Камера", 38, 20, 56, nil, 12, true)
       let names = [
         "Ладонь", "Щипок", "Указательный палец", "Два пальца", "Палец вверх", "Кулак", "Кисть",
       ]
-      let pose = idle ? "Ожидание" : d.hands.first.map { names[Int($0[0])] } ?? "Покажи руку"
-      let count = idle ? "" : ["Нет рук", "1 кисть", "2 кисти"][d.hands.count]
-      label(zones ? pose : "", 105, 20, w - 150, muted, 11, false, .right)
-      border(CGRect(x: w - 26, y: 19, width: 10, height: 8), muted, 1)
-      border(CGRect(x: w - 24, y: 13, width: 6, height: 6), muted, 3)
+      let colors = [rgb(0x8FCEFF), rgb(0x78F2CA)]
+      let count = idle ? "Пауза" : ["Поиск рук", "1 кисть", "2 кисти"][d.hands.count]
+      let title = zones && !d.hands.isEmpty && !idle ? names[Int(d.hands[0][0])] : count
+      dot(CGPoint(x: 95, y: 20), 6, idle ? rgb(0xFFCD62) : rgb(0x42C89B))
+      label(title, 104, 20, w - 116, muted, 11, false, .right)
       c.saveGState()
       c.translateBy(x: 12, y: 40)
       let field = CGRect(origin: .zero, size: size)
@@ -268,7 +291,7 @@ extension DesktopView {
         }
       }
       for (i, hand) in d.hands.enumerated() {
-        let color = i == 0 ? rgb(0x8FCEFF) : rgb(0x78F2CA)
+        let color = colors[i]
         let points: [CGPoint?] = (0..<21).map { j in
           let x = hand[1 + 2 * j]
           let y = hand[2 + 2 * j]
@@ -290,9 +313,18 @@ extension DesktopView {
             (w - 24) / 3,
             i == d.mode - 6 ? (d.dark ? rgb(0x80CAFF) : blue) : muted, 11, i == d.mode - 6, .center)
         }
+      } else if d.hands.isEmpty {
+        let hint = d.mode == 0 && !d.measure.isEmpty
+          ? "Два пальца · интервал, отступы, радиус" : "Видео не передаётся"
+        label(d.edge > 0 ? "Захват на паузе" : hint, 12, h - 20, w - 24, muted)
       } else {
-        label(pose, 12, h - 20, w - 86)
-        label(count, w - 82, h - 20, 70, muted, 11, false, .right)
+        let cell = (w - 24) / CGFloat(d.hands.count)
+        for (i, hand) in d.hands.enumerated() {
+          let x = 12 + CGFloat(i) * cell
+          let name = hand[0] == 2 && d.hands.count == 2 ? "Указание" : names[Int(hand[0])]
+          dot(CGPoint(x: x + 4, y: h - 20), 7, d.dark ? colors[i] : (i == 0 ? blue : rgb(0x009B72)))
+          label(name, x + 14, h - 20, cell - 16)
+        }
       }
     }
   }
@@ -350,12 +382,12 @@ extension DesktopView {
   func dock() {
     let place = d.phase >= 4
     let actions = numeric || place || (d.hot ?? -1) >= 0
-    let w: CGFloat = 568
-    let h: CGFloat = 84
-    let scale = min(1, (width - 24) / w)
-    guard scale > 0 else { return }
+    let w = GestureBar.width, h = GestureBar.height
+    let frame = GestureBar.frame(a, scale: canvasScale)
+    let scale = frame.width / w
+    guard scale > 0, frame.minY >= 0 else { return }
     c.saveGState()
-    c.translateBy(x: round((width - w * scale) / 2), y: round(height - h * scale - 92))
+    c.translateBy(x: frame.minX, y: frame.minY)
     c.scaleBy(x: scale, y: scale)
     defer { c.restoreGState() }
     panel(0, 0, w, h) {
@@ -371,66 +403,74 @@ extension DesktopView {
           ["open", "point"],
         ]
         let labels = ["Обзор", "Выбор", "Перенос", "Размер", "Поворот", "Копия", "Меню"]
+        // 8 px по краям, 4 px между жестами, 12 px на границах групп.
+        for x in [170, 498] {
+          fill(CGRect(x: x, y: 20, width: 1, height: 32), line)
+        }
         for i in 0..<7 {
-          let x = CGFloat(i * 78 + 8)
-          let active = d.mode == i
-          if active { fill(CGRect(x: x, y: 8, width: 74, height: 68), blue, 7) }
-          let one = tools[i].count == 1
+          let x = CGFloat(8 + i * 80 + (i >= 2 ? 8 : 0) + (i == 6 ? 8 : 0))
+          let active = d.mode == i && i < 6
+          if active { fill(CGRect(x: x, y: 8, width: 76, height: 56), blue, 6) }
+          let pair = tools[i].count == 2
           for (j, name) in tools[i].enumerated() {
-            gesture(
-              name, x + (one ? 17 : CGFloat(2 + j * 34)), one ? 11 : 13, one ? 40 : 36, active)
+            let size: CGFloat = name == "pinch" ? 34 : 30
+            let center = x + (pair ? CGFloat(22 + j * 32) : 38)
+            gesture(name, center - size / 2, 27 - size / 2, size, active)
           }
-          label(labels[i], x, 62, 74, active ? .white : ink, 11, false, .center)
+          label(labels[i], x, 53, 76, active ? .white : ink, 11, active, .center)
         }
         return
       }
       func item(
-        _ x: CGFloat, _ itemWidth: CGFloat, _ icons: [String], _ title: String, _ note: String,
-        _ active: Bool = false, _ disabled: Bool = false
+        _ index: Int, _ icons: [String], _ title: String, _ note: String,
+        _ active: Bool = false, _ disabled: Bool = false, progress: Double = 0
       ) {
-        if active { fill(CGRect(x: x, y: 8, width: itemWidth, height: h - 16), blue, 7) }
+        let count: CGFloat = numeric && (d.hot ?? -1) < 0 ? 2 : 3
+        let itemWidth = (w - 16 - 4 * (count - 1)) / count
+        let x = 8 + CGFloat(index) * (itemWidth + 4)
+        if active { fill(CGRect(x: x, y: 8, width: itemWidth, height: h - 16), blue, 6) }
         c.saveGState()
         if disabled { c.setAlpha(0.45) }
         for (i, name) in icons.enumerated() {
-          gesture(name, x + 8 + CGFloat(i * 32), h / 2 - 18, 36, active)
+          gesture(name, x + 10 + CGFloat(i * 29), h / 2 - 16, 32, active)
         }
-        let left = x + CGFloat(icons.count * 32) + 20
-        label(title, left, h / 2 - 8, x + itemWidth - left - 4, active ? .white : ink, 12, true)
-        label(note, left, h / 2 + 8, x + itemWidth - left - 4, active ? .white : muted)
+        let left = x + CGFloat(icons.count * 29) + 20
+        label(title, left, h / 2 - 8, x + itemWidth - left - 6, active ? .white : ink, 12, true)
+        label(note, left, h / 2 + 8, x + itemWidth - left - 6, active ? .white : muted)
+        if active && progress > 0 {
+          fill(CGRect(x: x + 10, y: h - 12, width: (itemWidth - 20) * progress, height: 2), .white, 1)
+        }
         c.restoreGState()
       }
       if placingText {
         let ready = d.armed
-        item(8, 176, ["point"], "Укажи место", "Один палец", !ready)
-        item(190, 198, ["open"], "Разместить", "Раскрой ладонь", ready)
-        item(394, 166, ["fist"], "Отмена", "Сожми кулак")
-        if ready && d.progress > 0 {
-          fill(CGRect(x: 202, y: 69, width: 174 * d.progress, height: 2), .white, 1)
-        }
+        item(0, ["point"], "Укажи место", "Один палец", !ready)
+        item(1, ["open"], "Разместить", "Раскрой ладонь", ready, progress: d.progress)
+        item(2, ["fist"], "Отмена", "Сожми кулак")
       } else if let hot = d.hot, hot >= 0 {
-        let title = ["Перенос", "Размер", "Поворот", "Интервал", "Отступы", "Радиус", "Левый край", "Правый край", "Верхний край", "Нижний край"][hot]
+        let title = Self.handleNames[hot]
         item(
-          8, 176, ["pinch"], title,
+          0, ["pinch"], title,
           d.preview
             ? (hot == 2 ? "Поверни кисть" : hot == 6 || hot == 7 ? "Влево или вправо" : hot >= 3 ? "Вверх или вниз" : "Веди кисть")
             : "Сделай щипок", true)
-        item(190, 198, ["open"], "Сохранить", "Раскрой ладонь")
-        item(394, 166, ["fist"], "Отмена", "Сожми кулак")
+        item(1, ["open"], "Сохранить", "Раскрой ладонь")
+        item(2, ["fist"], "Отмена", "Сожми кулак")
       } else if choosing {
-        item(8, 158, ["point"], "Навести", "Укажи на слой", !d.holding && !a.armed)
-        item(172, 172, ["pinch"], "Выбрать", "Сделай щипок", a.armed)
-        item(350, 210, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent)
-        if d.holding { fill(CGRect(x: 358, y: 61, width: 194 * d.progress, height: 2), .white) }
+        item(0, ["point"], "Навести", "Укажи на слой", !d.holding && !a.armed)
+        item(1, ["pinch"], "Выбрать", "Сделай щипок", a.armed)
+        item(2, ["point", "point"], "Родитель", "Две руки · 0,7 с", d.holding, !d.parent, progress: d.progress)
       } else {
         if place {
           let locked = d.phase == 5 && d.holding
+          let aiming = d.phase == 4 && !d.armed
           item(
-            8, 176, ["pinch"],
-            locked ? "Продолжить" : d.phase == 5 ? "Изменить размер" : "Выбрать место",
-            locked ? "Повтори щипок" : d.phase == 5 ? "Перемещай кисть" : "Сделай щипок",
-            locked || (d.phase == 4 && d.armed))
-          item(190, 198, ["open"], "Создать слой", "Раскрой ладонь", d.phase == 5 && !locked)
-          item(394, 166, ["fist"], "Отмена", "Сожми кулак")
+            0, [aiming ? "point" : "pinch"],
+            locked ? "Продолжить" : d.phase == 5 ? "Размер" : "Первый угол",
+            locked ? "Повтори щипок" : d.phase == 5 ? "Веди кисть" : aiming ? "Укажи место" : "Сделай щипок",
+            d.phase == 4 || locked)
+          item(1, ["open"], "Создать слой", "Раскрой ладонь", d.phase == 5 && !locked, progress: d.progress)
+          item(2, ["fist"], "Отмена", "Сожми кулак")
         } else {
           let edge = d.edge > 0
           let title =
@@ -439,9 +479,9 @@ extension DesktopView {
             : d.preview
               ? (d.valid ? "Сохранить " + number(d.value) + " px" : "Без изменений") : "Начать"
           item(
-            8, 268, [edge || !d.preview ? "two" : "open"], title,
-            edge ? "Верни два пальца" : d.preview ? "Раскрой ладонь" : "Два пальца")
-          item(292, 268, ["fist"], "Отменить", "Сожми кулак")
+            0, [edge || !d.preview ? "two" : "open"], title,
+            edge ? "Верни два пальца" : d.preview ? "Раскрой ладонь" : "Два пальца", true)
+          item(1, ["fist"], "Отменить", "Сожми кулак")
         }
       }
     }
@@ -461,7 +501,7 @@ extension DesktopView {
     let r = d.selected.rect
     if numeric {
       if d.preview && !r.isEmpty { markLayout(r) }
-      scalePanel(max(8, width - 228), width >= 876 ? 24 : 132)
+      scalePanel(max(8, width - 228), width >= 876 ? inspectorY : 132)
     } else if !d.local.isEmpty {
       if d.preview && d.mode >= 3 && d.mode <= 5 && !r.isEmpty {
         c.saveGState()
@@ -472,16 +512,16 @@ extension DesktopView {
         border(box, blue, 0, 1.5)
         c.restoreGState()
       }
-      if d.mode == 2 && d.preview && !d.original.isEmpty && height >= 414 {
+      if d.mode == 2 && d.preview && !d.original.isEmpty && height >= 414 && width >= 876 {
         let dx = d.local[0] - d.original[0]
         let dy = d.local[1] - d.original[1]
-        let x = max(8, width - 190)
-        let y: CGFloat = 189
-        panel(x, y, 166, 36) {
+        let x = max(8, width - 264)
+        let y = inspectorY + 136
+        panel(x, y, 240, 36) {
           gesture("pinch", 10, 6, 24)
-          label((dx < 0 ? "← " : "→ ") + number(abs(dx)) + " px", 38, 18, 60)
-          fill(CGRect(x: 99, y: 10, width: 1, height: 16), line)
-          label((dy < 0 ? "↑ " : "↓ ") + number(abs(dy)) + " px", 106, 18, 56)
+          label((dx < 0 ? "← " : "→ ") + number(abs(dx)) + " px", 42, 18, 76)
+          fill(CGRect(x: 124, y: 10, width: 1, height: 16), line)
+          label((dy < 0 ? "↑ " : "↓ ") + number(abs(dy)) + " px", 140, 18, 90)
         }
       }
       inspector()
@@ -490,14 +530,22 @@ extension DesktopView {
   func inspector() {
     guard width >= 876, d.local.count == 5 else { return }
     let text = !d.typeface.isEmpty
-    panel(width - 264, 24, 240, 153) {
-      label(text ? "T   Текст" : "▢   Параметры слоя", 12, 20, 210, nil, 12, true)
+    panel(width - 264, inspectorY, 240, 124) {
+      let activeEdge = (6...9).contains(d.hot ?? -1)
+      label(text ? "Текст" : activeEdge ? "Размер фрейма" : "Положение и размер", 12, 20, 154, nil, 12, true)
+      let angle = d.local[4]
+      if !text {
+        label(angle == 0 ? "px" : number(angle) + "°", 166, 20, 62, muted, 11, false, .right)
+      }
       fill(CGRect(x: 0, y: 40, width: 240, height: 1), line)
-      label(text ? "Типографика" : "Положение и размер", 12, 61, 215, nil, 11, true)
       for i in 0..<4 {
         let x = CGFloat(12 + (i % 2) * 112)
-        let y = CGFloat(77 + (i / 2) * 34)
-        fill(CGRect(x: x, y: y, width: 104, height: 28), tile, 6)
+        let y = CGFloat(52 + (i / 2) * 32)
+        let field = CGRect(x: x, y: y, width: 104, height: 28)
+        let changed = !text && d.preview && d.original.count == 5 && abs(d.original[i] - d.local[i]) > 0.01
+        let axis = !text && activeEdge && i == ((d.hot ?? 0) < 8 ? 2 : 3)
+        fill(field, changed || axis ? blue.withAlphaComponent(0.14) : tile, 6)
+        if changed || axis { border(field.insetBy(dx: 0.5, dy: 0.5), blue, 6) }
         if text {
           let t = d.typeface
           let color =
@@ -510,7 +558,14 @@ extension DesktopView {
             t[0] == 0 ? "Разные" : number(t[0]) + " px", color,
             t[2] < 0 ? "—" : number(t[5] * 100) + "%",
           ]
-          label(values[i], x + 8, y + 14, 90)
+          if i == 2 && t[2] >= 0 {
+            let swatch = CGRect(x: x + 8, y: y + 7, width: 14, height: 14)
+            fill(swatch, NSColor(srgbRed: t[2], green: t[3], blue: t[4], alpha: 1), 3)
+            border(swatch, ink.withAlphaComponent(0.18), 3)
+            label(values[i], x + 28, y + 14, 70)
+          } else {
+            label(values[i], x + 8, y + 14, 90)
+          }
         } else {
           label(["X", "Y", "W", "H"][i], x + 9, y + 14, 15, muted)
           label(number(d.local[i]), x + 26, y + 14, 74)
@@ -541,7 +596,7 @@ extension DesktopView {
           lhs, 24, y + (current ? 18 : 16), 91, current ? .white : ink, current ? 15 : 11, current)
         label(rhs, 115, y + (current ? 18 : 16), 66, current ? .white : ink, 11, true, .right)
       }
-      label("Было", 12, 172, 80, muted)
+      label("До изменения", 12, 172, 88, muted)
       label(number(d.before) + " px", 90, 172, 102, nil, 11, true, .right)
     }
   }
@@ -625,14 +680,14 @@ extension DesktopView {
       let hot = d.hot == kind && hypot(a.point.x - p.x, a.point.y - p.y) < 20
       let color = kind == 3 || kind == 4 ? pink : blue
       if hot { dot(p, 32, color.withAlphaComponent(0.2)) }
-      let size: CGFloat = kind == 1 ? 10 : 17
+      let size: CGFloat = hot ? 22 : kind == 1 ? 10 : 17
       let box = CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)
-      let r: CGFloat = kind == 1 ? 2 : 8
+      let r: CGFloat = kind == 1 ? 2 : size / 2
       fill(box, hot ? color : .white, r)
       border(box, color, r, 1.5)
-      if kind != 1 {
+      if kind != 1 || hot {
         label(
-          ["✥", "", "↻", "↕", "↔", "○", "↔", "↔", "↕", "↕"][kind], box.minX, p.y, size, hot ? .white : color, 12, true,
+          ["✥", "⤢", "↻", "↕", "↔", "○", "↔", "↔", "↕", "↕"][kind], box.minX, p.y, size, hot ? .white : color, 12, true,
           .center)
       }
     }
@@ -659,10 +714,10 @@ extension DesktopView {
     }
     if width >= 876 {
       let r = d.draft.rect
-      panel(width - 264, 24, 240, 92) {
+      panel(width - 264, inspectorY, 240, 92) {
         label(
           d.phase == 4
-            ? "Начало" : d.holding ? "Размер сохранён" : "Размер",
+            ? "Первый угол" : d.holding ? "Размер сохранён" : "Размер",
           12, 20, 216, nil, 12, true)
         fill(CGRect(x: 0, y: 40, width: 240, height: 1), line)
         if d.phase == 4 {

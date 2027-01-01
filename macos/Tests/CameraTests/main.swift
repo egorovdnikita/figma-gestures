@@ -10,6 +10,20 @@ func tests() throws {
   let geometry: [Double] = [Double(stamp), 1680, 31, 1920, 942, 1, 330, 0, 1347, 904,
     640, 420, 480, 160, 200, 100, -15, 16, 1]
   let aim = try Aim(geometry)
+  let dock = GestureBar.frame(aim, scale: 1)
+  check(dock == CGRect(x: 336, y: 756, width: 588, height: 72), "положение панели над инструментами Figma")
+  check(dock.midX + aim.viewport.minX == 960, "общий центр окна при разных боковых панелях")
+  var compact = geometry
+  compact[8] = 440
+  compact[10] = 220
+  let narrow = try Aim(compact)
+  let narrowDock = GestureBar.frame(narrow, scale: 1)
+  check(narrowDock.minX >= 12 && narrowDock.maxX <= 428, "в узком окне нет обрезки")
+  var zoomed = geometry
+  zoomed[6] = 264
+  zoomed[8] = 1078
+  let scaled = try Aim(zoomed)
+  check((GestureBar.frame(scaled, scale: 1.25).midX + scaled.viewport.minX) * 1.25 == 960, "центр при масштабировании интерфейса")
   check(aim.fresh(at: stamp + 200) && !aim.fresh(at: stamp + 201) && !aim.fresh(at: stamp - 51), "свежесть указателя")
   check(aim.canvas(in: aim.window, backing: 1) == CGRect(x: 2010, y: 69, width: 1347, height: 904), "второй экран и вкладки")
   check(aim.canvas(in: aim.window.offsetBy(dx: 80, dy: 0), backing: 1) == nil, "другое окно")

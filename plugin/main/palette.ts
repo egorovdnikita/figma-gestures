@@ -1,5 +1,5 @@
 import { Hold } from '../../shared/handsFree'
-import { menus, shapes, letters, keyTools, type Item, type Palette } from '../../shared/commands'
+import { presetGrid, menus, shapes, letters, keyTools, type Item, type Palette } from '../../shared/commands'
 import type { Box, Frame, Hand } from '../../shared/types'
 import { catalog, initialNumber, numeric, type Options, type Resource } from './workshop'
 import { description, type Intent } from '../../shared/intent'
@@ -268,9 +268,7 @@ export class PaletteGesture {
     }
     if (tool === 'practice') v.lesson = { step: 0, x: 0.5, y: 0.5 }
     if (tool.startsWith('grid')) {
-      const count = Number(tool.slice(4)),
-        columns = count === 4 ? 2 : count === 12 ? 4 : Math.min(3, count)
-      v.grid = { count, columns, gap: 16 }
+      v.grid = presetGrid(tool)
     }
     if (numeric(tool)) {
       try {

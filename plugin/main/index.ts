@@ -1106,7 +1106,7 @@ async function handle(m: Command) {
       refresh()
       break
     case 'compact':
-      layout(state, m.compact)
+      layout(state, m.compact, m.windowWidth)
       return
     case 'awaitFocus':
     case 'focus':

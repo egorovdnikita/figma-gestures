@@ -161,3 +161,45 @@ test('Схема руки сглаживает два пропуска без п
     assert.equal(JSON.parse(result.slice(4)).hands.length, dt < 110 ? 1 : 0)
   }
 })
+
+test('Панель и меню центрируются по окну Figma, точка на холсте не смещается', async () => {
+  let time = now
+  const h = await host(() => time)
+  Object.assign(h.card, {
+    absoluteTransform: [
+      [1, 0, 0],
+      [0, 1, 0],
+    ],
+  })
+  const coords: number[][] = []
+  h.figma.viewport.bounds = { x: 0, y: 0, width: 1347, height: 904 }
+  Object.assign(h.figma.ui, {
+    getPosition: () => ({ windowSpace: { x: 724, y: 24 }, canvasSpace: { x: 394, y: 24 } }),
+    reposition: (x: number, y: number) => coords.push([x, y]),
+  })
+  for (const type of ['connect', 'paired', 'ready', 'handsFree'] as const) h.send({ type })
+  h.send({ type: 'compact', compact: true, windowWidth: 1920 })
+  assert.deepEqual(coords, [[394, 24]])
+  h.send({ type: 'frame', time: (time += 40), hands: [] })
+  assert.equal(h.state.desktop?.viewport.x, 330)
+  for (let i = 0; i < 18; i++)
+    h.send({
+      type: 'frame',
+      time: (time += 40),
+      hands: [
+        { id: 1, x: 0.3, y: 0.4, pose: 'open', spread: 0.4, angle: 0 },
+        { id: 2, x: 0.7, y: 0.4, pose: 'point', spread: 0.4, angle: 0 },
+      ],
+    })
+  assert.equal(h.state.palette?.phase, 'menu')
+  assert.equal(coords.at(-1)![0] + 330 + 456 / 2, 960)
+  assert.equal(coords.length, 2)
+})
+
+test('Для ручки края в панели видна только редактируемая ось', async () => {
+  const { edgeReadout } = await import('../plugin/ui/desktop')
+  const start = { x: 0, y: 0, width: 1080, height: 724 }
+  const end = { ...start, width: 674, height: 724.5 }
+  for (const edge of [6, 7]) assert.equal(edgeReadout(edge, start, end), '1080 → 674 px')
+  for (const edge of [8, 9]) assert.equal(edgeReadout(edge, start, end), '724 → 724,5 px')
+})

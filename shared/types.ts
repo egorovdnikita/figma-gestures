@@ -77,7 +77,7 @@ export type Command =
   | { type: 'apply'; tx: number }
   | { type: 'calibration'; range: PinchRange }
   | { type: 'moveSelection'; token: number; step: number }
-  | { type: 'compact'; compact: boolean }
+  | { type: 'compact'; compact: boolean; windowWidth?: number }
   | { type: 'mode'; mode: Mode; axis: Axis; step: number }
   | ({ type: 'frame'; edgeIds?: number[]; partial?: true } & Frame)
 export interface State {

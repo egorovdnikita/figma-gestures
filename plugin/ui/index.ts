@@ -83,14 +83,16 @@ function text(id: string, value = '') {
   if (el.textContent !== value) el.textContent = value
 }
 
+let panelWindowWidth = 0
 function resize(small: boolean) {
-  if (small === compact) return
+  if (small === compact && (!small || panelWindowWidth === window.outerWidth)) return
+  panelWindowWidth = window.outerWidth
   compact = small
   document.body.classList.toggle('compact', compact)
   const label = compact ? 'Развернуть' : 'Свернуть'
   button('compact').title = label
   button('compact').setAttribute('aria-label', label)
-  send({ type: 'compact', compact })
+  send({ type: 'compact', compact, windowWidth: panelWindowWidth || undefined })
 }
 
 function status(label: string, tone = '') {
@@ -677,7 +679,7 @@ function render() {
   const ready = session.stage === 'ready' && !!state?.ready
   const menu = ready && !!state?.palette
   const floating = ready && autoStart && !!(state?.handsFree || menu)
-  if (compact !== floating) resize(floating)
+  resize(floating)
   const dialog = floating && menu && ['type', 'menu', 'confirm'].includes(state!.palette!.phase)
   document.body.dataset.surface = dialog ? state!.palette!.phase : floating ? 'tool' : 'standard'
   get('toolBar').hidden = !floating || dialog
@@ -720,6 +722,8 @@ function render() {
       !idle || !(state.desktop?.selectedBox || state.target.name || state.hasSelection)
     get('upLayer').hidden = !idle || !state.desktop?.parent
     text('upLayer', '↑ ' + (state.desktop?.parent || 'Родитель'))
+    button('upLayer').title =
+      'Выбрать ' + (state.desktop?.parent || 'родителя') + ' · два указательных пальца'
     text('modalClose', state.palette?.phase === 'menu' ? 'Выйти' : 'Отмена')
     const voice = button('voice')
     voice.hidden = abort && !state.listening

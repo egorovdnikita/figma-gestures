@@ -128,6 +128,11 @@ const el = (id: string) => document.getElementById(id)!
 const set = (id: string, text: string) => {
   if (el(id).textContent !== text) el(id).textContent = text
 }
+export function edgeReadout(handle: number, start: Box, end: Box) {
+  const field = handle < 8 ? 'width' : 'height'
+  const format = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',')
+  return format(start[field]) + ' → ' + format(end[field]) + ' px'
+}
 export function desktopUI(s: State, count: number, hint: string) {
   const p = s.palette,
     mode = s.mode,
@@ -166,20 +171,15 @@ export function desktopUI(s: State, count: number, hint: string) {
         : name
           ? 'Выбран ' + name
           : 'Выбор слоя'
-    if (m?.pointing && m.candidate)
-      subtitle = m.candidate === name ? 'Наведи на ручку для правки' : 'Выбери щипком'
+    if (m?.pointing && m.candidate) subtitle = m.candidate === name ? 'Наведи на ручку' : 'Выбери щипком'
     else if (s.hint.includes('родителя')) heading = 'Выбор родителя'
     else if (s.hint.includes('Отпусти')) subtitle = 'Отпусти щипок'
-    else if (dParent(s)) subtitle = 'Два указательных выберут ' + dParent(s)
+    else if (dParent(s)) subtitle = 'Родитель · два указательных'
     else subtitle = 'Наведи кольцо на слой'
   }
   if (mode === 'browse')
     subtitle =
-      count > 1
-        ? 'Сведи или разведи ладони'
-        : count
-          ? 'Двигай холст открытой ладонью'
-          : 'Укажи пальцем на слой'
+      count > 1 ? 'Своди и разводи ладони' : count ? 'Веди ладонь по холсту' : 'Укажи пальцем на слой'
   if (s.hint.startsWith('Удержи ') || s.hint.startsWith('Раскрой ладонь перед')) subtitle = s.hint
   if (s.preview) {
     if (mode === 'move') subtitle = 'Отпусти щипок, чтобы закончить'
@@ -199,6 +199,10 @@ export function desktopUI(s: State, count: number, hint: string) {
           : 'Укажи первый угол на холсте'
   }
   if (s.handle !== undefined) {
+    const value =
+      s.handle >= 6 && s.target.box && s.preview?.box
+        ? edgeReadout(s.handle, s.target.box, s.preview.box)
+        : s.preview?.value
     heading =
       [
         'Перемещение',
@@ -211,7 +215,7 @@ export function desktopUI(s: State, count: number, hint: string) {
         'Правый край',
         'Верхний край',
         'Нижний край',
-      ][s.handle] + (s.preview ? ' · ' + s.preview.value : '')
+      ][s.handle] + (value ? ' · ' + value : '')
     subtitle = !s.preview
       ? 'Сделай щипок и тяни'
       : !s.tracking
@@ -225,7 +229,7 @@ export function desktopUI(s: State, count: number, hint: string) {
               : 'Тяни · ладонь сохранит'
   }
   if (s.active && !p && !s.preview && s.handle === undefined && !count && s.hasSelection && mode === 'browse')
-    subtitle = s.radiusOnly ? 'Два пальца · радиус' : 'Два пальца · интервал, отступы, радиус'
+    subtitle = s.radiusOnly ? 'Два пальца · радиус' : 'Два пальца · макет'
   if (s.hint === 'Укажи на ручку заново' || s.hint === 'Укажи на слой заново') subtitle = s.hint
   if (s.adding) {
     heading = 'Выбрать ещё'
@@ -259,7 +263,8 @@ export function desktopUI(s: State, count: number, hint: string) {
   set('toolTitle', heading)
   set('toolHint', subtitle)
   el('toolInfo').title = heading + '\n' + subtitle
-  icon(el('toolIcon'), p?.tool === 'text' ? 'type' : p ? 'place' : mode)
+  const symbol = s.handle !== undefined && s.handle >= 6 ? (s.handle < 8 ? 'width' : 'height') : mode
+  icon(el('toolIcon'), p?.tool === 'text' ? 'type' : p ? 'place' : symbol)
   el('toolPause').setAttribute('aria-label', s.active || s.handsFree ? 'Пауза' : 'Продолжить')
   el('toolPause').title = s.active || s.handsFree ? 'Пауза' : 'Продолжить'
   el('toolPause').classList.toggle('paused', !s.active && !s.handsFree)
@@ -271,6 +276,8 @@ const symbols: Record<string, string> = {
     'M5 11V6a1.3 1.3 0 0 1 2.6 0v4-6a1.3 1.3 0 0 1 2.6 0v6-5a1.3 1.3 0 0 1 2.6 0v6-4a1.3 1.3 0 0 1 2.6 0v5q0 6-5 6H9q-2 0-4-2L2 12q-1-3 1-2l2 1Z',
   select: 'M3 2l14 6-6 2-2 6z M11 10l6 7',
   move: 'M10 2v16M2 10h16M7 5l3-3 3 3M7 15l3 3 3-3M5 7l-3 3 3 3M15 7l3 3-3 3',
+  width: 'M2 4v12M18 4v12M5 10h10M8 7l-3 3 3 3M12 7l3 3-3 3',
+  height: 'M4 2h12M4 18h12M10 5v10M7 8l3-3 3 3M7 12l3 3 3-3',
   size: 'M3 12v5h5M12 3h5v5M3 17L17 3',
   rotate: 'M4 8a7 7 0 1 1 1 7M4 3v5h5',
   copy: 'M7 7h10v10H7zM4 13H3V3h10v1',

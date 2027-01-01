@@ -20,8 +20,10 @@ export function surface(s: State) {
 let anchor: { x: number; y: number; width: number; height: number } | undefined
 let floating = false,
   placement = ''
-export function layout(s: State, compact?: boolean) {
+let editorWidth: number | undefined
+export function layout(s: State, compact?: boolean, windowWidth?: number) {
   if (compact !== undefined) {
+    editorWidth = windowWidth
     floating = compact
     anchor = undefined
     placement = ''
@@ -40,7 +42,18 @@ export function layout(s: State, compact?: boolean) {
     placement = key
     figma.ui.resize(size.width, size.height)
     if (typeof figma.ui.reposition === 'function') {
-      const x = Math.max(0, (w - size.width) / 2)
+      // Figma центрирует собственную панель по окну. Сохраняем привязку
+      // только при изменении размера, чтобы панорамирование её не сдвигало.
+      let center = w / 2
+      if (editorWidth && typeof figma.ui.getPosition === 'function') {
+        try {
+          const left = sameSize && anchor ? anchor.x : viewportInWindow(b, z, figma.ui.getPosition()).x
+          if (Number.isFinite(left)) center = editorWidth / 2 - Math.round(left)
+        } catch {
+          /* До первого измерения используем середину холста. */
+        }
+      }
+      const x = Math.max(0, Math.min(w - size.width, Math.round(center - size.width / 2)))
       const y = size.height === 56 ? 24 : Math.max(0, (h - size.height - 40) / 2 - 20)
       figma.ui.reposition(b.x + x / z, b.y + y / z)
     }

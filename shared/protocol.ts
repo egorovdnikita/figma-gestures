@@ -138,7 +138,10 @@ function valid(dest: keyof Routes, b: Obj): boolean {
           id(b.token) &&
           [1, 2, 4, 8].includes(b.step)) ||
         (b.type === 'apply' && exact(b, 'type tx') && id(b.tx)) ||
-        (b.type === 'compact' && exact(b, 'type compact') && typeof b.compact === 'boolean') ||
+        (b.type === 'compact' &&
+          typeof b.compact === 'boolean' &&
+          (exact(b, 'type compact') ||
+            (exact(b, 'type compact windowWidth') && between(b.windowWidth, 1, 100000)))) ||
         (b.type === 'mode' && exact(b, 'type mode axis step') && options(b)) ||
         (b.type === 'frame' && frame(b))
       )
