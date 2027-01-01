@@ -50,3 +50,36 @@ test('Переключение видео начинает отдельную м
   measure()
   assert.equal(label.title, '')
 })
+
+test('При скрытии Figma сохраняются обе завершённые минуты, время скрытия не входит в новый замер', (t) => {
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  const label = {
+    title: '',
+    removeAttribute() {
+      this.title = ''
+    },
+  }
+  const measure = metrics(label as unknown as HTMLElement)
+  function frames(count: number, video: boolean, lag: number) {
+    for (let i = 0; i < count; i++) {
+      now += 40
+      measure({ ready: true, active: false, frameTime: now - lag } as State, video)
+    }
+  }
+  frames(1501, false, 6)
+  frames(500, true, 18)
+  measure.suspend()
+  assert.match(label.title, /без видео.*25.0 событий\/с.*6 мс/)
+  now += 90_000
+  frames(1001, true, 14)
+  assert.match(label.title, /Измеряю с видео · 40 из 60 с/)
+  frames(500, true, 14)
+  measure.suspend()
+  assert.match(label.title, /без видео.*25.0 событий\/с.*6 мс/)
+  assert.match(label.title, /с видео.*25.0 событий\/с.*14 мс/)
+  frames(5, false, 8)
+  assert.match(label.title, /с видео.*14 мс/)
+  measure()
+  assert.equal(label.title, '')
+})

@@ -528,7 +528,7 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     requested = false
-    measure()
+    measure.suspend()
     send({ type: 'hidden' })
   }
   camera()
