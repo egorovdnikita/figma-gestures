@@ -279,3 +279,14 @@ test('После вызова меню подсказка помещается �
   )
   assert.match(cue[1], /щипок/)
 })
+
+test('Панель передаёт номер опоры рисования вместе с ладонью', () => {
+  const read = (anchor: number | undefined) => {
+    const palm = { x: 0.5, y: 0.4, anchor }
+    const h = { id: 1, pose: 'pinch' as const, x: 0.5, y: 0.2, angle: 0, spread: 0.4, palm }
+    return receiver('main')(encode(1, { type: 'frame', hands: [h], time: 123 }))
+  }
+  assert.ok(read(undefined))
+  assert.ok(read(1))
+  for (const anchor of [0, -1, 0.5, NaN]) assert.equal(read(anchor), null)
+})

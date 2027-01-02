@@ -786,6 +786,13 @@ const link = connection(
   },
   (next) => {
     const firstReady = next.ready && !state?.ready
+    if (
+      !next.active ||
+      !next.palette ||
+      next.palette.tool !== state?.palette?.tool ||
+      (state?.palette?.phase === 'drag' && next.palette.phase !== 'drag')
+    )
+      tracker.resetDrawing()
     state = next
     if (next.map?.pointing) {
       aimFrames++

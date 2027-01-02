@@ -1,6 +1,7 @@
 import test from 'node:test'
 import { pinch, fingers } from '../controller/examples'
 import assert from 'node:assert/strict'
+import { PaletteGesture } from '../plugin/main/palette'
 import { Calibration, Tracker, type Detection, type Observed } from '../controller/tracking'
 
 function hand(side = 'Right'): Detection {
@@ -1110,4 +1111,238 @@ test('Фрейм · кисть ведёт угол, даже когда Vision �
     assert.ok(Math.abs(choice.box!.width - 220) <= 12)
     assert.ok(Math.abs(choice.box!.height - 110) <= 8)
   }
+})
+
+function drawHand(side: string, gap?: number, shift = 0) {
+  const input = pointingAt(0.38 + shift / 1280, 0.25)
+  input.side = side
+  const p = input.points
+  if (gap !== undefined) p[4] = { x: p[8].x + (gap * 120) / 1280, y: p[8].y }
+  if (side === 'Left') for (const point of p) point.x = 1 - point.x
+  return input
+}
+
+function drawing(tool = 'frame') {
+  const tracker = new Tracker()
+  tracker.calibration.useRange()
+  const palette = new PaletteGesture({ x: 0, y: 0, width: 1000, height: 500 })
+  Object.assign(palette.view, { phase: 'place', tool })
+  let time = 0
+  function feed(input: Detection[], dt = 40, width = 1280) {
+    const mode = palette.view.phase === 'drag' ? 'drag' : 'place'
+    const samples = tracker.update(input, width, 720, (time += dt), [], mode)
+    const result = palette.update({ time, hands: samples.map((o) => o.hand) })
+    return { sample: samples[0], result }
+  }
+  function start(side: string) {
+    for (const gap of [undefined, 0]) for (let i = 0; i < 8; i++) feed([drawHand(side, gap)])
+    assert.equal(palette.view.phase, 'drag')
+    return palette.view.draft!
+  }
+  return { feed, start, view: palette.view }
+}
+
+for (const side of ['Right', 'Left']) {
+  const label = side === 'Left' ? 'Левая рука' : 'Правая рука'
+  test(label + ' · смена стороны без контакта не начинает рисование при разной частоте кадров', () => {
+    for (const intervals of [[1000 / 15], [40], [1000 / 30], [53, 32, 67, 45, 40]]) {
+      for (const gaps of [[-0.34], [0], [0.29, 0.25, 0.22, 0.14, 0]]) {
+        const { feed, view } = drawing()
+        const repeat = (n: number, gap: number) => Array<number>(n).fill(gap)
+        const series = [...repeat(8, 0.34), ...gaps, ...repeat(7, gaps.at(-1)!), ...repeat(8, 0.34)]
+        const contact = gaps.at(-1) === 0
+        for (const [i, gap] of series.entries()) {
+          const { sample } = feed([drawHand(side, gap)], intervals[i % intervals.length])
+          assert.ok(sample)
+          if (!contact || (i < 8 + gaps.length && gap >= 0.25)) {
+            assert.notEqual(sample.hand.pose, 'pinch')
+            assert.equal(view.phase, 'place')
+          } else {
+            assert.equal(sample.hand.pose, 'pinch')
+            assert.equal(view.phase, 'drag')
+          }
+        }
+      }
+    }
+  })
+
+  test(label + ' · при удержании первой рукой смена стороны второй не даёт двойной щипок', () => {
+    const tracker = new Tracker()
+    for (let i = 0; i < 16; i++) {
+      const pair = unevenPair(side, i < 8 || i % 2 ? 0.42 : -0.42)
+      const samples = tracker.update(pair, 1280, 720, i * 40)
+      assert.equal(samples.length, 2)
+      assert.equal(samples.filter((o) => o.hand.pose === 'pinch').length, 1, 'кадр ' + i)
+    }
+  })
+
+  test(label + ' · выброс одной костяшки и короткий сдвиг кисти не меняют черновик', () => {
+    for (const tool of ['frame', 'rect']) {
+      const { start, feed, view } = drawing(tool)
+      const box = start(side)
+      assert.deepEqual([box.width, box.height], tool === 'frame' ? [320, 200] : [100, 100])
+      for (const axis of ['x', 'y'] as const) {
+        for (let i = 0; i < 13; i++) {
+          const d = drawHand(side, 0)
+          if (i < 3) d.points[9][axis] += axis === 'y' ? 72 / 720 : (side === 'Left' ? 72 : -72) / 1280
+          assert.equal(feed([d]).sample.hand.pose, 'pinch')
+          assert.deepEqual(view.draft, box)
+        }
+      }
+      for (let i = 0; i < 12; i++) {
+        feed([drawHand(side, 0, i < 2 ? 21 : 0)])
+        assert.deepEqual(view.draft, box)
+      }
+    }
+  })
+
+  test(label + ' · равномерное растягивание на 200 и дрожание после остановки', () => {
+    const { start, feed, view } = drawing()
+    start(side)
+    for (let i = 1; i <= 25; i++) feed([drawHand(side, 0, 1280 * 0.008 * i)])
+    assert.equal(view.draft?.width, 188)
+    for (let i = 0; i < 100; i++) {
+      feed([drawHand(side, 0, 256 + 4 * Math.sin(i * 1.7))])
+      if (i >= 10) assert.equal(view.draft?.width, 200)
+    }
+  })
+}
+
+test('Калибровка · строгий вход, включительная граница удержания и пропуск', () => {
+  for (const close of [0.25, 0.3125]) {
+    const t = new Tracker()
+    t.calibration.useRange([close, 0.375])
+    // Двоичные дроби дают точные границы при пересчёте в пиксели.
+    const pose = (at: number, gap: number) => {
+      const d = drawHand('Right', 0)
+      const p = d.points
+      p[17].x = p[5].x - 0.125
+      p[4].x += gap * 0.125
+      return detect(t, d, at).hand.pose
+    }
+    assert.equal(pose(0, -0.4), 'point')
+    assert.equal(pose(40, close), 'point')
+    assert.equal(pose(80, close - 0.01), 'pinch')
+    t.update([], 1280, 720, 120)
+    assert.equal(pose(160, 0.375), 'pinch')
+    t.update([], 1280, 720, 200)
+    assert.equal(pose(240, 0.376), 'point')
+  }
+})
+
+test('После перекрытия, смены разрешения и паузы новая опора сохраняет растянутый фрейм', () => {
+  for (const reason of ['overlap', 'resolution', 'pause', 'foreign']) {
+    const { start, feed, view } = drawing()
+    start('Right')
+    for (let i = 0; i < 12; i++) feed([drawHand('Right', 0, 128)])
+    const box = view.draft
+    assert.equal(box?.width, 100)
+    const right = drawHand('Right', 0, 128)
+    if (reason === 'overlap') assert.equal(feed([right, { ...right, side: 'Left' }]).sample, undefined)
+    if (reason === 'foreign') {
+      for (let i = 0; i < 8; i++) assert.equal(feed([hand('Left')]).result, undefined)
+      assert.equal(view.suspended, true)
+    }
+    for (let i = 0; i < 10; i++) {
+      const dt = reason === 'pause' && !i ? 240 : 40
+      const width = reason === 'resolution' ? 960 : 1280
+      const { result } = feed([drawHand('Right', 0, 168)], dt, width)
+      assert.equal(result, undefined)
+      assert.deepEqual(view.draft, box, reason)
+    }
+    assert.equal(view.suspended, undefined)
+    for (let i = 0; i < 10; i++)
+      feed([drawHand('Right', 0, 168 + 0.04 * 1280)], 40, reason === 'resolution' ? 960 : 1280)
+    assert.equal(view.draft?.width, 140)
+  }
+})
+
+test('Поворот вокруг центра костяшек без переноса не растягивает фрейм', () => {
+  for (const side of ['Left', 'Right']) {
+    const { feed, start, view } = drawing()
+    const box = start(side)
+    for (let i = 1; i <= 48; i++) {
+      const angle = (Math.sin((i * Math.PI) / 24) * Math.PI) / 3
+      const d = drawHand(side, 0)
+      const a = d.points[5],
+        b = d.points[17]
+      const cx = (a.x + b.x) / 2,
+        cy = (a.y + d.points[9].y) / 2
+      for (const p of d.points) {
+        const x = (p.x - cx) * 1280,
+          y = (p.y - cy) * 720
+        p.x = cx + (x * Math.cos(angle) - y * Math.sin(angle)) / 1280
+        p.y = cy + (y * Math.cos(angle) + x * Math.sin(angle)) / 720
+      }
+      assert.equal(feed([d]).sample.hand.pose, 'pinch')
+      assert.deepEqual(view.draft, box)
+    }
+  }
+})
+
+test('У края при указании достаточно трёх костяшек, при растягивании нужны все четыре', () => {
+  const t = new Tracker()
+  t.calibration.useRange()
+  const d = drawHand('Right', 0)
+  const center = d.points[9].y
+  for (const p of d.points) p.y = 0.2 - (p.y - center)
+  const first = detect(t, d, 40)
+  const points = d.points.map((p, i) => (i === 13 || p.y < 0.135 ? null : { x: p.x, y: p.y - 0.135 }))
+  const fragment = { side: d.side, points }
+  t.update([], 1280, 720, 80, [fragment], 'place')
+  const partial = t.partials[0]
+  assert.equal(partial.hand.id, first.hand.id)
+  assert.equal(partial.points[13], null)
+  const back = t.update([d], 1280, 720, 120, [], 'place')[0]
+  assert.equal(back.hand.id, first.hand.id)
+  near(back.hand.palm!.y - partial.hand.palm!.y, back.points[9].y - partial.points[9]!.y)
+  t.update([], 1280, 720, 160, [fragment], 'drag')
+  assert.equal(t.partials.length, 0)
+})
+
+test('Один ID · короткий пропуск сохраняет опору, новая фигура начинает отсчёт заново', () => {
+  const t = new Tracker()
+  const d = drawHand('Right', 0)
+  const first = t.update([d], 1280, 720, 40, [], 'place')[0].hand
+  t.update([], 1280, 720, 80, [], 'drag')
+  d.points[9].x += 60 / 1280
+  const back = t.update([d], 1280, 720, 120, [], 'drag')[0].hand
+  assert.equal(back.id, first.id)
+  near(back.palm!.x, first.palm!.x)
+  const second = t.update([d], 1280, 720, 160, [], 'place')[0].hand
+  assert.equal(second.id, first.id)
+  near(second.palm!.x, first.palm!.x - 20 / 1280)
+  assert.equal(detect(t, d, 200).hand.palm, undefined)
+})
+
+test('Медиана по каждой оси использует парные сдвиги, даже если костяшки поменялись местами', () => {
+  const t = new Tracker()
+  const d = drawHand('Right', 0)
+  const first = t.update([d], 1280, 720, 40, [], 'place')[0].hand
+  for (const [index, dx, dy] of [
+    [5, 3, -5],
+    [9, 60, 9],
+    [13, -8, 17],
+    [17, 11, -32],
+  ]) {
+    d.points[index].x -= dx / 1280
+    d.points[index].y += dy / 720
+  }
+  const next = t.update([d], 1280, 720, 80, [], 'drag')[0].hand
+  const alpha = 1 - Math.exp(-1)
+  near(next.palm!.x, first.palm!.x + (7 * alpha) / 1280)
+  near(next.palm!.y, first.palm!.y + (2 * alpha) / 720)
+})
+
+test('После разрыва серии порог удержания второй руки не засчитывает первый кадр нового щипка', () => {
+  const t = new Tracker()
+  const count = (time: number, gap: number) =>
+    t.update(unevenPair('Right', gap), 1280, 720, time).filter((o) => o.hand.pose === 'pinch').length
+  assert.equal(count(0, 0.28), 1)
+  assert.equal(count(40, 0.28), 1)
+  assert.equal(count(80, 0.28), 2)
+  assert.equal(count(220, 0.38), 1)
+  assert.equal(count(260, 0.28), 1)
+  assert.equal(count(300, 0.28), 1)
+  assert.equal(count(340, 0.28), 2)
 })

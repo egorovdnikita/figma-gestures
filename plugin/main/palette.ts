@@ -22,6 +22,7 @@ function cell(n: number, count: number, previous?: number) {
 const pointText = 'Укажи, где начнётся текст'
 const openText = 'Раскрой ладонь, чтобы разместить'
 const firstCornerMs = 550
+const stretchThreshold = 0.013
 const drawHint = 'Веди кисть. Раскрой ладонь, чтобы создать'
 const openHand = 'Раскрой ладонь для записи. Кулак — отмена'
 export type Choice = Options & { tool: Item; box?: Box; content: string }
@@ -36,6 +37,7 @@ export class PaletteGesture {
   private drag?: {
     start: Point
     grip: Point
+    anchor?: number
     last: number
     openAt?: number
     delta: Point
@@ -310,6 +312,7 @@ export class PaletteGesture {
     this.drag = {
       start,
       grip: h.palm ?? h,
+      anchor: h.palm?.anchor,
       last: time,
       delta: { x: 0, y: 0 },
       stretched: false,
@@ -324,6 +327,12 @@ export class PaletteGesture {
     v.progress = 0
     this.move(h.palm ?? h)
   }
+  private rebase(pos: Point, anchor?: number) {
+    const drag = this.drag!
+    drag.anchor = anchor
+    drag.grip = { x: pos.x - drag.delta.x, y: pos.y - drag.delta.y }
+    drag.trail = [drag.delta, drag.delta]
+  }
   private move(h: Point) {
     const drag = this.drag!
     const { start, grip, trail } = drag
@@ -335,7 +344,7 @@ export class PaletteGesture {
     const x = median('x'),
       y = median('y')
     // После первого растягивания размер по умолчанию больше не включается.
-    if (!drag.stretched && Math.hypot(x, y) >= 0.013) drag.stretched = true
+    if (!drag.stretched && Math.hypot(x, y) >= stretchThreshold) drag.stretched = true
     drag.delta = { x, y }
     const dx = x * this.bounds.width,
       dy = y * this.bounds.height
@@ -442,6 +451,13 @@ export class PaletteGesture {
     }
     const h = hands[0]
     const palm = h.palm
+    // При смене опоры без потери руки сохраняем размер. Если точка
+    // заметно сместилась, ждём подтверждённого повторного захвата.
+    if (this.drag && !v.suspended && palm && this.author === h.id && this.drag.anchor !== palm.anchor) {
+      const { grip, delta } = this.drag
+      if (Math.hypot(palm.x - grip.x - delta.x, palm.y - grip.y - delta.y) >= stretchThreshold) this.suspend()
+      else this.rebase(palm, palm.anchor)
+    }
     // В проекции согнутый щипок бывает похож на кулак. Для отмены
     // нужен неподвижный кулак, движение кисти продолжает менять размер.
     if (h.pose === 'fist' && this.drag && palm) {
@@ -523,6 +539,7 @@ export class PaletteGesture {
         const pos = palm ?? h
         const nearby =
           this.author === h.id &&
+          drag.anchor === palm?.anchor &&
           time - drag.last <= 160 &&
           Math.hypot(pos.x - drag.grip.x - drag.delta.x, pos.y - drag.grip.y - drag.delta.y) <= 0.08
         const follows = nearby && palm && h.pose !== 'open'
@@ -540,10 +557,7 @@ export class PaletteGesture {
         // начало отсчёта. Сам контур остаётся до создания или отмены.
         this.author = h.id
         if (nearby) this.move(pos)
-        else {
-          drag.grip = { x: pos.x - drag.delta.x, y: pos.y - drag.delta.y }
-          drag.trail = [drag.delta, drag.delta]
-        }
+        else this.rebase(pos, palm?.anchor)
         drag.last = time
         v.suspended = undefined
         v.hint = drawHint

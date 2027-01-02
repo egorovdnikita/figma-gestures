@@ -1,5 +1,6 @@
 import { edgeGraceMs, occlusionGraceMs, type Hand, type PinchRange } from '../shared/types'
 import { continueHand, type Continuation, type Fragment, type Visible } from './partial'
+import { DrawingAnchor } from './drawing'
 import { Pointing } from './pointing'
 import { conflict } from './overlap'
 
@@ -11,6 +12,7 @@ export type Observed = {
   pinch: number
   pair: boolean
 }
+type SecondPinch = { hand: Hand; points: Point[]; enters: boolean; holds: boolean }
 type Track = {
   id: number
   points: Point[]
@@ -167,11 +169,19 @@ export class Tracker {
   edgeIds: number[] = []
   partials: Continuation[] = []
   private pointing = new Pointing()
+  private anchors = new Map<number, DrawingAnchor>()
+  private nextAnchor = 1
+  private drawingFrame?: { width: number; height: number; dragging: boolean }
   private previousTime = -Infinity
   private tracks = new Map<string, Track>()
   private contact?: { id: number; peer: number; since: number; last: number; frames: number }
   private next = 1
   readonly calibration = new Calibration()
+
+  resetDrawing() {
+    this.anchors.clear()
+    this.drawingFrame = undefined
+  }
 
   update(
     detections: Detection[],
@@ -207,7 +217,7 @@ export class Tracker {
     }
     if (this.overlap && (fragments.length || detections[0]?.side !== detections[1]?.side)) detections = []
     const observed: Observed[] = []
-    let candidate: Observed | undefined
+    let candidate: SecondPinch | undefined
     const active = new Map<string, Track>()
     for (const { points: raw, side, score } of detections) {
       if (
@@ -283,7 +293,11 @@ export class Tracker {
       // гистерезиса. Для продолжения нужны тот же ID и свежий контакт.
       const lastPinch = same ? prior.lastPinch : undefined
       const held = lastPinch !== undefined && at - lastPinch <= 160
-      const pinching = held ? pinch <= release : pinch < close
+      // Сглаженные кончики могут пересечься между двумя разомкнутыми позами.
+      // Проверяем измерение только при входе, оставляя гистерезис удержания.
+      const measured = (a: number, b: number) =>
+        Math.hypot((raw[a].x - raw[b].x) * width, (raw[a].y - raw[b].y) * height)
+      const pinching = held ? pinch <= release : pinch < close && measured(4, 8) < close * measured(5, 17)
 
       // Согнутый указательный при щипке и кулаке выглядит похоже.
       // В щипке его кончик выходит за край ладони вперёд либо к большому
@@ -344,12 +358,17 @@ export class Tracker {
       // вне кулака. Открытая ладонь остаётся доступной для поворота.
       if (detections.length === 2 && !folded && (pose === 'other' || pose === 'point')) {
         const span = Math.max(palm, Math.min(palm * 1.25, dist(0, 9) * 0.9))
-        const contact = this.contact
-        const holding = contact?.id === id && contact.frames >= 3 && contact.last - contact.since >= 80
-        const limit = holding ? Math.min(release, 0.4) : Math.min(0.35, (0.32 * span) / palm)
+        const limit = Math.min(0.35, (0.32 * span) / palm)
         const converging = dist(4, 8) < Math.min(dist(4, 6), dist(8, 2)) * 0.75
         const curled = forward > 0.1 && dist(8, 5) > palm * 0.2 && dist(4, 2) > palm * 0.4
-        if (pinch <= limit && converging && (grip || (curled && pinch <= close))) candidate = observation
+        if (converging && (grip || (curled && pinch <= close))) {
+          candidate = {
+            hand,
+            points,
+            enters: pinch <= limit && measured(4, 8) / measured(5, 17) <= limit,
+            holds: pinch <= Math.min(release, 0.4),
+          }
+        }
       }
     }
     this.checkSecondPinch(observed, candidate, at)
@@ -383,16 +402,6 @@ export class Tracker {
         })
       }
     }
-    // Единая точка для всех поз. Кончики смещаются при сгибании,
-    // а координаты указателя уже пересчитаны в область холста.
-    if (shape && !this.overlap) {
-      for (const { hand, points } of [...observed, ...this.partials]) {
-        const a = points[5]!,
-          b = points[9]!,
-          c = points[17]!
-        hand.palm = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 }
-      }
-    }
     // Сохраняем только данные для сопоставления. Невидимую кисть в
     // observed не добавляем, срок отсчитываем от последней реальной точки.
     for (const [side, track] of this.tracks) {
@@ -408,13 +417,37 @@ export class Tracker {
       if (edge) this.edgeIds.push(track.id)
       active.set(side, { ...track, edge, missed: true })
     }
+    const previous = this.drawingFrame
+    if (
+      !shape ||
+      this.overlap ||
+      !continuous ||
+      previous?.width !== width ||
+      previous.height !== height ||
+      (previous.dragging && !drawing)
+    )
+      this.resetDrawing()
+    if (shape && !this.overlap) {
+      this.drawingFrame = { width, height, dragging: drawing }
+      // При коротком пропуске оставляем опору, пока жив сам трек.
+      const ids = new Set([...active.values()].map((track) => track.id))
+      for (const id of this.anchors.keys()) if (!ids.has(id)) this.anchors.delete(id)
+      for (const { hand, points } of [...observed, ...this.partials]) {
+        let anchor = this.anchors.get(hand.id)
+        if (!anchor) {
+          anchor = new DrawingAnchor(this.nextAnchor++, points)
+          this.anchors.set(hand.id, anchor)
+        }
+        hand.palm = anchor.position(points)
+      }
+    }
     this.tracks = active
     observed.sort((a, b) => a.hand.id - b.hand.id)
     this.calibration.update(observed, at)
     return observed
   }
 
-  private checkSecondPinch(observed: Observed[], candidate: Observed | undefined, at: number) {
+  private checkSecondPinch(observed: Observed[], candidate: SecondPinch | undefined, at: number) {
     const peer = observed.find((o) => o.hand.pose === 'pinch')
     const prior = this.contact
     this.contact = undefined
@@ -426,6 +459,10 @@ export class Tracker {
       prior.peer === peer.hand.id &&
       at > prior.last &&
       at - prior.last <= 120
+    // Только подтверждённая непрерывная серия той же пары даёт право
+    // на порог удержания. До этого контакт нужен в каждом измерении.
+    const held = same && prior.frames >= 3 && prior.last - prior.since >= 80
+    if (!(held ? candidate.holds : candidate.enters)) return
     const since = same ? prior.since : at
     const frames = same ? prior.frames + 1 : 1
     this.contact = { id: hand.id, peer: peer.hand.id, since, last: at, frames }
