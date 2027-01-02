@@ -179,8 +179,11 @@ export class Tracker {
     height: number,
     at: number,
     fragments: Fragment[] = [],
-    holding = false,
+    mode: boolean | 'place' | 'drag' = false,
   ): Observed[] {
+    const drawing = mode === 'drag'
+    const holding = mode === true || drawing
+    const shape = drawing || mode === 'place'
     const continuous = at > this.previousTime && at - this.previousTime <= 200
     this.previousTime = at
     this.edgeIds = []
@@ -297,7 +300,7 @@ export class Tracker {
         if (thumbUp && !pinching) pose = 'thumb'
         else if (!thumbUp && dist(4, 9) < palm * 0.8) pose = 'fist'
       } else if (pair) pose = 'two'
-      else if (index && middle && ring && pinky) pose = 'open'
+      else if (index && middle && ring && pinky && (!drawing || pinch >= 0.55)) pose = 'open'
       else if (index && mFold && rFold && pFold) pose = 'point'
 
       // При единичном небольшом выбросе даём следующему измерению
@@ -356,7 +359,7 @@ export class Tracker {
         const prior = this.tracks.get(side)
         // Короткий провал у границы не требует показывать запястье заново.
         // Сам захват восстановит Gesture только после устойчивой серии.
-        if (!prior || (prior.missed && !prior.edge) || at - prior.at > 160) continue
+        if (!prior || (prior.missed && !prior.edge && !drawing) || at - prior.at > 160) continue
         const next = continueHand(
           points,
           prior,
@@ -365,6 +368,7 @@ export class Tracker {
           at - prior.at,
           this.calibration.pinchRange[1],
           this.calibration.pinchRange[0],
+          drawing,
         )
         if (!next) continue
         this.partials.push(next)
@@ -377,6 +381,16 @@ export class Tracker {
           at,
           lastPinch: next.hand.pose === 'pinch' ? at : undefined,
         })
+      }
+    }
+    // Единая точка для всех поз. Кончики смещаются при сгибании,
+    // а координаты указателя уже пересчитаны в область холста.
+    if (shape && !this.overlap) {
+      for (const { hand, points } of [...observed, ...this.partials]) {
+        const a = points[5]!,
+          b = points[9]!,
+          c = points[17]!
+        hand.palm = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 }
       }
     }
     // Сохраняем только данные для сопоставления. Невидимую кисть в

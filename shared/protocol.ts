@@ -33,7 +33,9 @@ function frame(b: Obj) {
     b.hands.every(
       (h: any) =>
         obj(h) &&
-        exact(h, 'id x y angle pose spread') &&
+        exact(h, 'id x y angle pose spread' + (h.palm ? ' palm' : '')) &&
+        (h.palm === undefined ||
+          (obj(h.palm) && exact(h.palm, 'x y') && between(h.palm.x, 0, 1) && between(h.palm.y, 0, 1))) &&
         id(h.id) &&
         between(h.x, 0, 1) &&
         between(h.y, 0, 1) &&

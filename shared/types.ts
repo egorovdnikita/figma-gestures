@@ -44,6 +44,7 @@ export type Hand = {
   id: number
   x: number
   y: number
+  palm?: { x: number; y: number }
   pose: (typeof poses)[number]
   spread: number
   angle: number

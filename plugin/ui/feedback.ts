@@ -52,6 +52,7 @@ export function menuCue(p: Palette, hands: number): Prompt {
     return ['point', 'От центра вверх или вниз', 'Раскрой ладонь для записи']
   if (p.phase === 'confirm' && p.tool === 'listen')
     return ['open', 'Ладонь включит микрофон', 'Говори после «Слушаю»']
+  if (p.phase === 'drag' && p.suspended) return ['pinch', 'Размер сохранён', 'Повтори щипок для продолжения']
   if (!hands && p.phase !== 'confirm') return ['point', 'Верни руку в кадр', 'Вытяни указательный палец']
   if (p.phase === 'confirm')
     return p.tool === 'undo'
@@ -61,7 +62,7 @@ export function menuCue(p: Palette, hands: number): Prompt {
     return p.armed
       ? ['open', 'Раскрой ладонь', 'Текст появится у синей метки']
       : ['point', 'Укажи место для текста', 'Веди указательный палец']
-  if (p.phase === 'drag') return ['open', 'Раскрой ладонь для создания', 'Тяни щипок, чтобы изменить размер']
+  if (p.phase === 'drag') return ['open', 'Раскрой ладонь для создания', 'Веди кисть, чтобы изменить размер']
   if (p.phase === 'place')
     return p.armed
       ? ['pinch', 'Сделай щипок', 'Потяни по диагонали, чтобы задать размер']

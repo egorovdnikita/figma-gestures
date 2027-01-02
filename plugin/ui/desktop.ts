@@ -190,13 +190,16 @@ export function desktopUI(s: State, count: number, hint: string) {
     subtitle = count > 1 ? 'Оставь одну руку в кадре' : p.hint
   } else if (p) {
     heading = p.tool ? titles[p.tool] : 'Создание'
-    subtitle = p.suspended
-      ? 'Повтори щипок для продолжения'
-      : p.phase === 'drag'
-        ? 'Тяни · раскрой ладонь для создания'
-        : p.armed
-          ? 'Сделай щипок в начальной точке'
-          : 'Укажи первый угол на холсте'
+    subtitle =
+      p.hint === 'Удержи кулак для отмены'
+        ? p.hint
+        : p.suspended
+          ? 'Повтори щипок для продолжения'
+          : p.phase === 'drag'
+            ? 'Веди кисть · раскрой ладонь для создания'
+            : p.armed
+              ? 'Сделай щипок в начальной точке'
+              : 'Укажи первый угол на холсте'
   }
   if (s.handle !== undefined) {
     const value =

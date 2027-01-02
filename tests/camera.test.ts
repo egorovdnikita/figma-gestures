@@ -1046,3 +1046,68 @@ test('После перекрытия свободного пальца и пр�
   tracker.update([], 1280, 720, 180, [], true)
   assert.equal(tracker.update([input], 1280, 720, 220, [], true)[0].hand.id, id)
 })
+
+test('Фрейм · кисть ведёт угол, даже когда Vision теряет оба кончика и видит согнутые пальцы', async () => {
+  const { PaletteGesture } = await import('../plugin/main/palette')
+  for (const side of ['Right', 'Left']) {
+    const tracker = new Tracker()
+    tracker.calibration.useRange()
+    const palette = new PaletteGesture({ x: 0, y: 0, width: 1000, height: 500 })
+    Object.assign(palette.view, { phase: 'place', tool: 'frame' })
+    let time = 0
+    const input = pointingAt(0.38, 0.25)
+    input.side = side
+    const feed = (missing: number[] = []) => {
+      time += 40
+      const partial = missing.length > 0
+      const samples = tracker.update(
+        partial ? [] : [input],
+        1280,
+        720,
+        time,
+        partial ? [{ side, points: input.points.map((p, i) => (missing.includes(i) ? null : p)) }] : [],
+        palette.view.phase === 'drag' ? 'drag' : 'place',
+      )
+      const hands = [...samples, ...tracker.partials].map((o) => o.hand)
+      const frame = { time, hands }
+      if (partial && hands.length && palette.contact(frame)) return
+      return palette.update({ time, hands: partial ? [] : hands })
+    }
+    for (let i = 0; i < 5; i++) feed()
+    input.points[4] = { ...input.points[8] }
+    for (let i = 0; i < 5; i++) feed()
+    assert.equal(palette.view.phase, 'drag')
+    for (let i = 0; i < 25; i++) {
+      input.points.forEach((p) => {
+        p.x -= 0.004
+        p.y += 0.004
+      })
+      assert.equal(feed([4, 8, 12, 16, 20]), undefined)
+    }
+    assert.ok(Math.abs(palette.view.draft!.width - 100) <= 12)
+    assert.equal(palette.view.suspended, undefined)
+    input.points[8] = { x: input.points[5].x, y: input.points[5].y + 35 / 720 }
+    input.points[4] = { ...input.points[8] }
+    for (let i = 0; i < 30; i++) {
+      input.points.forEach((p) => {
+        p.x -= 0.004
+        p.y += 0.004
+      })
+      assert.equal(feed(), undefined)
+    }
+    assert.equal(detect(tracker, input, (time += 10)).hand.pose, 'fist')
+    assert.ok(Math.abs(palette.view.draft!.width - 220) <= 12)
+    const opened = hand()
+    const dx = input.points[9].x - opened.points[9].x,
+      dy = input.points[9].y - opened.points[9].y
+    input.points = opened.points.map((p) => ({ x: p.x + dx, y: p.y + dy }))
+    let choice
+    for (let i = 0; i < 10 && !choice; i++) choice = feed()
+    assert.ok(choice && choice !== 'cancel')
+    assert.equal(choice.tool, 'frame')
+    assert.equal(choice.box?.x, 250)
+    assert.equal(choice.box?.y, 125)
+    assert.ok(Math.abs(choice.box!.width - 220) <= 12)
+    assert.ok(Math.abs(choice.box!.height - 110) <= 8)
+  }
+})

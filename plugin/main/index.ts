@@ -731,7 +731,7 @@ function commands(m: Frame & { partial?: true; edgeIds?: number[] }) {
     closeMenu('Холст изменился. Открой меню снова')
     return true
   }
-  if (m.partial && m.hands.length === 1 && m.hands[0].pose === 'pinch' && palette.contact(m)) {
+  if (m.partial && m.hands.length === 1 && palette.contact(m)) {
     last = m.time
     state.tracking = true
     return true

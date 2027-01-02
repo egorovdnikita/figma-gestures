@@ -536,3 +536,66 @@ test('Фрейм · одиночные пропуски через каждые 
   assert.equal(h.state.palette, undefined)
   assert.equal(created.length, 0)
 })
+
+test('Фрейм · краткий ложный кулак перед щипком не стирает первый угол', async () => {
+  const { h, menu, choose, feed, hand, created } = await scene()
+  menu()
+  choose(0)
+  feed(6, hand('point', 0.2, 0.3))
+  feed(6, hand('fist'))
+  feed(5, hand('other'))
+  feed(3, hand('pinch', 0.4, 0.5))
+  assert.equal(h.state.palette?.phase, 'drag')
+  assert.equal(h.state.palette?.draft?.x, 200)
+  assert.equal(h.state.palette?.draft?.y, 150)
+  assert.equal(created.length, 0)
+})
+
+test('Фрейм · раскрытие ладони с пропусками завершается ровно одним слоем', async () => {
+  const { h, menu, choose, feed, hand, created, advance } = await scene()
+  menu()
+  choose(0)
+  feed(5, hand('point', 0.2, 0.3))
+  const grip = { ...hand('pinch'), palm: { x: 0.4, y: 0.45 } }
+  feed(3, grip)
+  const palm = { x: 0.6, y: 0.65 }
+  const partial = () =>
+    h.send({ type: 'frame', time: advance(), hands: [{ ...hand('other'), palm }], partial: true })
+  for (let i = 0; i < 15; i++) partial()
+  const box = { x: 200, y: 150, width: 200, height: 100 }
+  assert.deepEqual(h.state.palette?.draft, box)
+  assert.equal(created.length, 0)
+  for (let i = 0; i < 2; i++) {
+    feed(1, { ...hand('open'), palm })
+    partial()
+    assert.equal(created.length, 0)
+  }
+  feed(4, { ...hand('open'), palm })
+  await new Promise(setImmediate)
+  assert.equal(created.length, 1)
+  assert.equal(h.commits, 1)
+  assert.equal(h.page.selection.length, 1)
+  assert.equal(h.page.selection[0], created[0])
+  for (const [key, value] of Object.entries(box)) assert.equal(created[0][key], value)
+})
+
+test('Фрейм · после потери кисти движение без щипка и чужой кулак не снимают паузу', async () => {
+  const { h, menu, choose, feed, hand, created } = await scene()
+  menu()
+  choose(0)
+  feed(5, hand('point', 0.2, 0.3))
+  const palm = { x: 0.4, y: 0.45 }
+  feed(3, { ...hand('pinch'), palm })
+  feed(8)
+  feed(25, { ...hand('fist', 0.5, 0.5, 2), palm })
+  feed(10, { ...hand('other'), palm })
+  feed(10, { ...hand('open'), palm })
+  assert.equal(h.state.palette?.suspended, true)
+  assert.equal(created.length, 0)
+  feed(5, { ...hand('pinch'), palm })
+  feed(12, { ...hand('fist'), palm })
+  assert.equal(h.state.palette?.phase, 'drag')
+  feed(11, { ...hand('fist'), palm })
+  assert.equal(h.state.palette, undefined)
+  assert.equal(created.length, 0)
+})

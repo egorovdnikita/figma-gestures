@@ -308,13 +308,14 @@ function sample(s: Sample) {
     (state.palette
       ? ['menu', 'type', 'drag', 'place'].includes(state.palette.phase)
       : state.preview || state.mode === 'browse')
+  const phase = allowPartial && state?.palette?.tool !== 'text' && state?.palette?.phase
   const observations = tracker.update(
     s.detections,
     s.width,
     s.height,
     now,
     allowPartial ? s.fragments : undefined,
-    !!(state?.active && state.handsFree && state.preview),
+    phase === 'drag' || phase === 'place' ? phase : !!(state?.active && state.handsFree && state.preview),
   )
   const visible = [...observations, ...tracker.partials].sort((a, b) => a.hand.id - b.hand.id)
   const partial = tracker.partials.length > 0

@@ -15,10 +15,11 @@ export function continueHand(
   dt: number,
   release: number,
   close: number,
+  drawing = false,
 ): Continuation | undefined {
   const { id, points: reference } = prior
   let pose = prior.pose
-  if (pose !== 'pinch' && pose !== 'two' && pose !== 'open' && pose !== 'point') return
+  if (!drawing && pose !== 'pinch' && pose !== 'two' && pose !== 'open' && pose !== 'point') return
   if (raw.filter(Boolean).length < 9 || !raw[5] || !raw[9] || !raw[17]) return
   const last = prior.fragment ?? reference
   const distance = (a: Point, b: Point) => Math.hypot((a.x - b.x) * width, (a.y - b.y) * height)
@@ -38,7 +39,7 @@ export function continueHand(
   const atEdge = raw.some((p, i) => !p && clipped(i))
   // В центре могут перекрыться свободные пальцы. Контакт определяют только
   // видимые кончики, положение костяшек и выход указательного за ладонь.
-  if (!atEdge || pose === 'point') {
+  if (!drawing && (!atEdge || pose === 'point')) {
     if (
       (pose !== 'pinch' && pose !== 'point') ||
       !raw[0] ||
@@ -68,7 +69,12 @@ export function continueHand(
     )
   }
   if (![5, 13, 17].every((i) => follows(i, 0.42))) return
-  if (pose === 'pinch') {
+  // При рисовании движение задают костяшки. Неполная кисть без
+  // кончиков не может ни начать, ни подтвердить, ни отменить создание.
+  if (drawing) {
+    if (!raw[13] || (!raw[0] && !atEdge)) return
+    pose = 'other'
+  } else if (pose === 'pinch') {
     if (
       !raw[4] ||
       !raw[8] ||
