@@ -1,4 +1,4 @@
-# Gesture Controls
+# Gestures Control
 
 **Управляй слоями жестами через камеру Mac**
 

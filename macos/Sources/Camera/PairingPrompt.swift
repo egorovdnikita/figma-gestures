@@ -12,7 +12,7 @@ final class PairingPrompt: NSObject, NSWindowDelegate {
     if let url = Bundle.main.url(forResource: "plugin-icon", withExtension: "png"),
       let icon = NSImage(contentsOf: url) { dialog.icon = icon }
     dialog.messageText = "Разрешить подключение?"
-    dialog.informativeText = "Сверь код с Gesture Controls в Figma. Если коды различаются или ты не открывал плагин, отмени подключение."
+    dialog.informativeText = "Сверь код с Gestures Control в Figma. Если коды различаются или ты не открывал плагин, отмени подключение."
     let label = NSTextField(labelWithString: code)
     label.font = .monospacedDigitSystemFont(ofSize: 26, weight: .semibold)
     label.alignment = .center

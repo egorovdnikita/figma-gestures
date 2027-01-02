@@ -19,5 +19,5 @@ fi
 [[ -f "$key" && ! -L "$key" && $(stat -f %z "$key") == 32 ]] || { echo 'Не удалось проверить ключ установки.'; exit 1; }
 chmod 600 "$key"
 bash macos/install.sh
-echo 'Запусти Gesture Controls в Figma Desktop. Сверь код в плагине и в окне на Mac.'
+echo 'Запусти Gestures Control в Figma Desktop. Сверь код в плагине и в окне на Mac.'
 echo 'Если оба кода совпадают, нажми «Разрешить» в окне помощника.'

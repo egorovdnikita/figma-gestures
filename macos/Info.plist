@@ -12,5 +12,5 @@
 <key>LSUIElement</key><true/>
 <key>NSCameraUsageDescription</key><string>Камера нужна для управления жестами в Figma. Видео обрабатывается на этом Mac и не сохраняется.</string>
 <key>NSMicrophoneUsageDescription</key><string>Для одной голосовой команды в Figma. Аудио обрабатывается на Mac и не записывается.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Распознавание русских команд в Gesture Controls только на этом Mac.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Распознавание русских команд в Gestures Control только на этом Mac.</string>
 </dict></plist>

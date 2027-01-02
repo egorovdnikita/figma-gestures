@@ -6,7 +6,7 @@ const dir = 'dist/plugin/'
 await mkdir(dir, { recursive: true, mode: 0o700 })
 await chmod(dir, 0o700)
 const manifest = {
-  name: 'Gesture Controls',
+  name: 'Gestures Control',
   id: '1720936491830240355',
   api: '1.0.0',
   editorType: ['figma'],

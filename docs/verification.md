@@ -1,4 +1,4 @@
-# Проверка Gesture Controls на Mac
+# Проверка Gestures Control на Mac
 
 1 января 2027 года · Apple M2 · macOS 26.6.2 · Figma Desktop
 

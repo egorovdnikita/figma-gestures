@@ -1,4 +1,4 @@
-# Иконка Gesture Controls
+# Иконка Gestures Control
 
 Белый знак `hand-shake` в стиле Bold из Box UI, ревизия `62fa331`. Исходная геометрия сохранена. Фон Box UI `teal-600` (#0D9488), радиус 28 px. [Solar © 480 Design](https://www.figma.com/community/file/1166831539721848736), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
