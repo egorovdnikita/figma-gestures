@@ -1,3 +1,4 @@
+import { beginPairing } from '../../shared/pairing'
 import { desktopPacket } from './desktop'
 import { aimPacket } from './aim'
 import { authenticate, base64, unbase64, type Control, type Sample } from '../../shared/camera'
@@ -9,8 +10,9 @@ export function send(command: Command) {
   parent.postMessage({ pluginMessage: encode(++outbound, command) }, '*')
 }
 export type Issue =
-  | 'setup'
-  | 'wrongFile'
+  | 'cancelled'
+  | 'expired'
+  | 'retry'
   | 'offline'
   | 'lost'
   | 'busy'
@@ -24,7 +26,8 @@ export type Issue =
   | 'invalid'
   | 'delayed'
 export type Session = {
-  stage: 'connecting' | 'standby' | 'request' | 'permission' | 'calibration' | 'ready' | 'offline'
+  code?: string
+  stage: 'confirm' | 'connecting' | 'standby' | 'request' | 'permission' | 'calibration' | 'ready' | 'offline'
   error?: Issue
 }
 export function connection(
@@ -34,7 +37,7 @@ export function connection(
   key?: Uint8Array,
 ) {
   let restore = 0,
-    remember = false
+    restored = !!key
   const fromMain = receiver('ui')
   let stage: Session['stage'] = 'connecting',
     socket: WebSocket | undefined,
@@ -102,9 +105,9 @@ export function connection(
   window.addEventListener('visibilitychange', () => {
     if (document.hidden) overlay()
   })
-  const update = (next: Session['stage'], error?: Issue) => {
+  const update = (next: Session['stage'], error?: Issue, code?: string) => {
     stage = next
-    onSession({ stage, error })
+    onSession({ stage, error, code })
   }
   function write(cmd: Control) {
     if (!codec || socket?.readyState !== WebSocket.OPEN) throw Error('closed')
@@ -149,8 +152,8 @@ export function connection(
     ) {
       restore = 0
       if (validCredential(message.localCamera)) key = unbase64(message.localCamera)
-      if (key) connect()
-      else update('offline', 'setup')
+      restored = true
+      connect()
       return
     }
     const s = fromMain(message)
@@ -181,24 +184,22 @@ export function connection(
   function check() {
     if (restore && performance.now() - loadingSince >= 3200) {
       restore = 0
-      update('offline', 'setup')
+      restored = true
+      connect()
     }
     if (!socket) return
     const now = performance.now()
+    if (stage === 'confirm') {
+      if (now - lastProbe >= 60000) fail('expired')
+      return
+    }
     if (now - lastProbe > 3800) return fail(live ? 'delayed' : 'offline')
     if (live && now - lastMain > 3600) return fail('main')
     if ((stage === 'calibration' || stage === 'ready') && now - lastFrame > 3300) return fail('stalled')
   }
   window.setInterval(check, 400)
-  function pair(data: Uint8Array) {
-    if (socket || stage !== 'offline') return
-    if (data.length !== 32) return update('offline', 'wrongFile')
-    key = data
-    remember = true
-    connect()
-  }
   function connect(enable = false) {
-    if (!key) {
+    if (!restored) {
       if (!restore) {
         loadingSince = performance.now()
         restore = crypto.getRandomValues(new Uint32Array(1))[0] || 1
@@ -206,8 +207,11 @@ export function connection(
       }
       return
     }
-    const local = key,
-      remembering = remember
+    let local = key
+    const remember = !local
+    let hello = ''
+    let pairing: ReturnType<typeof beginPairing> | undefined
+    let confirmation: ReturnType<ReturnType<typeof beginPairing>['verify']> | undefined
     if (socket) return
     update('connecting')
     lastProbe = lastMain = performance.now()
@@ -220,14 +224,40 @@ export function connection(
     socket = c
     c.binaryType = 'arraybuffer'
     c.onclose = () => {
-      if (socket === c) fail(live ? 'lost' : codec ? 'trust' : 'offline')
+      if (socket === c)
+        fail(live ? 'lost' : codec ? 'trust' : confirmation ? 'cancelled' : pairing ? 'version' : 'offline')
     }
     c.onmessage = (event) => {
       if (socket !== c) return
       try {
         if (!codec) {
-          if (typeof event.data !== 'string' || !event.data.startsWith('gc4.')) return fail('version')
-          codec = authenticate(local, event.data)
+          const message = event.data
+          if (typeof message !== 'string') return fail('version')
+          if (!hello) {
+            if (!message.startsWith('gc4.')) return fail('version')
+            hello = message
+            if (!local) {
+              pairing = beginPairing(hello)
+              c.send(pairing.request)
+              return
+            }
+          } else {
+            if (['occupied', 'cancelled', 'expired', 'retry'].includes(message)) return fail(message as Issue)
+            if (pairing) {
+              confirmation = pairing.verify(message)
+              pairing = undefined
+              lastProbe = performance.now()
+              update('confirm', undefined, confirmation.code)
+              c.send(confirmation.reveal)
+              return
+            }
+            if (!confirmation || performance.now() - lastProbe >= 60000) return fail('expired')
+            local = confirmation.open(message)
+            confirmation = undefined
+            lastProbe = performance.now()
+            update('connecting')
+          }
+          codec = authenticate(local, hello)
           c.send(codec.proof)
           return
         }
@@ -240,11 +270,12 @@ export function connection(
           live = true
           send({ type: 'connect' })
           if (remember) {
-            remember = false
+            if (!local) return fail('trust')
+            key = local
             send({ type: 'saveCamera', credential: base64(local) })
           }
           update('standby')
-          if (enable && !remembering) start()
+          if (enable && !remember) start()
           return
         }
         if (typeof m === 'string' && m.startsWith('aim') && (stage === 'ready' || stage === 'calibration')) {
@@ -344,14 +375,20 @@ export function connection(
     send({ type: 'paired' })
     update('calibration')
   }
+  function reconnect() {
+    if (socket || stage !== 'offline') return
+    key = undefined
+    connect()
+  }
   function disconnect() {
+    if (stage === 'confirm') return drop('cancelled')
     drop()
     connect()
   }
   window.addEventListener('pagehide', () => drop())
   return {
     start,
-    pair,
+    reconnect,
     connect,
     disconnect,
     calibrated,

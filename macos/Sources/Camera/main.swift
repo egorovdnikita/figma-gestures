@@ -48,6 +48,11 @@ server.failure = { e in
   exit(1)
 }
 server.listening = { _ in save("service", "ready") }
+let prompt = PairingPrompt()
+server.confirm = { code, reply in
+  DispatchQueue.main.async { prompt.show(code, reply: reply) }
+}
+server.dismiss = { DispatchQueue.main.async { prompt.dismiss() } }
 let overlay = Overlay()
 server.checkEditor = { reply in
   DispatchQueue.main.async { reply(overlay.editorBounds()) }

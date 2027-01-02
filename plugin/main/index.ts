@@ -1042,7 +1042,7 @@ async function handle(m: Command) {
         await figma.clientStorage
           .setAsync(cameraKey, m.credential)
           .catch(() =>
-            figma.notify('Figma не сохранила подключение. При следующем запуске выбери файл ещё раз.'),
+            figma.notify('Figma не сохранила подключение. При следующем запуске сверь код ещё раз.'),
           )
       }
       return

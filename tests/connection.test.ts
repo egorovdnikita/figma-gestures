@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import { helper } from './native-host'
+import WebSocket from 'ws'
+import { setTimeout as pause } from 'node:timers/promises'
 import { build } from 'esbuild'
 import { runInNewContext } from 'node:vm'
 import { receiver, encode, PLUGIN_WS_URL } from '../shared/protocol'
@@ -14,7 +17,7 @@ const bundle = build({
   format: 'iife',
   globalName: 'panel',
 })
-async function setup(hasFocus = true, provisioned = true) {
+async function setup(hasFocus = true, provisioned = true, port?: number) {
   let now = 10000,
     seq = 0
   const main = receiver('main')
@@ -91,12 +94,14 @@ async function setup(hasFocus = true, provisioned = true) {
     setInterval: (cb: Function) => (callbacks.interval = cb),
     addEventListener: (s: string, cb: Function) => (callbacks[s] = cb),
   }
+  let saved = ''
   let request = 0
   const parent = {
     postMessage: ({ pluginMessage }: any) => {
       const v = main(pluginMessage)
       assert.ok(v)
       if (v.type === 'loadCamera') request = v.request
+      if (v.type === 'saveCamera') saved = v.credential
       events.push(v.type)
     },
   }
@@ -119,7 +124,14 @@ async function setup(hasFocus = true, provisioned = true) {
       documentElement: { classList: { contains: () => false } },
     },
     window,
-    WebSocket: Socket,
+    WebSocket: port
+      ? class extends WebSocket {
+          constructor(url: string) {
+            assert.equal(url, PLUGIN_WS_URL)
+            super('ws://127.0.0.1:' + port)
+          }
+        }
+      : Socket,
   }
   const api = runInNewContext((await bundle).outputFiles[0].text + ';panel', ctx)
   const link = api.connection(
@@ -151,6 +163,10 @@ async function setup(hasFocus = true, provisioned = true) {
     restore: (localCamera: string | null) =>
       callbacks.message({ source: null, data: { pluginMessage: { request, localCamera } } }),
     callbacks,
+    sessions,
+    get saved() {
+      return saved
+    },
     get socket() {
       return data
     },
@@ -380,24 +396,6 @@ test('Микрофон · только явный запрос, шифрован
   assert.equal(h.events.filter((x) => x === 'speech').length, 1)
 })
 
-test('Community · подключение на новом Mac требует проверки помощника и не запускает камеру', async () => {
-  const h = await setup(true, false)
-  assert.deepEqual(h.events, ['loadCamera'])
-  assert.ok(!Boolean(h.socket))
-  h.restore(null)
-  assert.equal(h.session.error, 'setup')
-  h.link.pair(new Uint8Array(5))
-  assert.equal(h.session.error, 'wrongFile')
-  h.link.pair(h.key)
-  assert.deepEqual(h.events, ['loadCamera'])
-  h.socket.authenticate()
-  assert.deepEqual(h.events, ['loadCamera', 'connect', 'saveCamera'])
-  assert.equal(h.session.stage, 'standby')
-  assert.deepEqual(h.commands, [])
-  h.link.start()
-  assert.deepEqual(h.commands, ['start'])
-})
-
 test('Community · повторный запуск восстанавливает только локальное подключение', async () => {
   const h = await setup(true, false)
   h.restore(h.key.toString('base64'))
@@ -408,13 +406,79 @@ test('Community · повторный запуск восстанавливае�
   assert.deepEqual(h.commands, [])
 })
 
-test('Community · разрыв до проверки помощника не сохраняет файл', async () => {
-  const h = await setup(true, false)
+async function until(check: () => boolean) {
+  const end = performance.now() + 3000
+  while (!check() && performance.now() < end) await pause(10)
+  assert.ok(check(), 'Не дождались состояния подключения')
+}
+
+test('Первый запуск · Swift и панель показывают один код, после согласия сохраняется доступ без запуска камеры', async (t) => {
+  const mac = await helper('approve')
+  t.after(mac.close)
+  const h = await setup(true, false, mac.port)
+  assert.deepEqual(h.events, ['loadCamera'])
   h.restore(null)
-  h.link.pair(h.key)
-  h.socket.onmessage({ data: 'gc4.' + h.socket.hello })
-  h.socket.onclose()
-  assert.equal(h.session.error, 'trust')
-  assert.ok(!h.events.includes('saveCamera'))
-  assert.deepEqual(h.commands, [])
+  await until(() => h.session?.stage === 'standby')
+  const code = h.sessions.find((s) => s.stage === 'confirm')?.code
+  assert.match(code!, /^\d{6}$/)
+  assert.ok(mac.log.includes('confirm ' + code))
+  assert.deepEqual(h.events, ['loadCamera', 'connect', 'saveCamera'])
+  assert.equal(Buffer.from(h.saved, 'base64').length, 32)
+  assert.ok(!mac.log.includes('started'))
+  const other = await setup(true, false, mac.port)
+  other.restore(null)
+  await until(() => other.session?.error === 'occupied')
+  assert.equal(other.saved, '')
+  h.callbacks.pagehide()
+  await pause(100)
+  const next = await setup(true, false, mac.port)
+  next.restore(h.saved)
+  await until(() => next.session?.stage === 'standby')
+  assert.deepEqual(next.events, ['loadCamera', 'connect'])
+  assert.equal(mac.log.match(/confirm /g)?.length, 1)
+  assert.ok(!mac.log.includes('started'))
+  next.link.start()
+  await until(() => next.session?.stage === 'ready')
+  next.callbacks.pagehide()
+})
+
+for (const mode of ['deny', 'expire', 'cancel', 'close', 'timeout'] as const)
+  test('Первый запуск · без разрешения нет доступа · ' + mode, async (t) => {
+    const mac = await helper(mode === 'deny' || mode === 'expire' ? mode : 'wait')
+    t.after(mac.close)
+    const h = await setup(true, false, mac.port)
+    h.restore(null)
+    await until(() => mac.log.includes('confirm '))
+    if (mode === 'close') h.callbacks.pagehide()
+    if (mode === 'cancel') h.link.disconnect()
+    if (mode === 'timeout') {
+      h.advance(60001)
+      h.link.check()
+    }
+    await until(() => mac.log.includes('dismiss') && h.session?.stage === 'offline')
+    if (mode !== 'close')
+      assert.equal(h.session.error, mode === 'expire' || mode === 'timeout' ? 'expired' : 'cancelled')
+    assert.equal(h.saved, '')
+    assert.ok(!h.events.includes('connect'))
+    assert.ok(!mac.log.includes('started'))
+    if (mode === 'cancel') {
+      h.link.connect()
+      await until(() => (mac.log.match(/confirm /g)?.length ?? 0) === 2)
+      assert.equal(h.session.stage, 'confirm')
+      h.callbacks.pagehide()
+    }
+  })
+
+test('После смены установки можно заново сверить код, старый доступ заменяется после согласия', async (t) => {
+  const mac = await helper('approve')
+  t.after(mac.close)
+  const h = await setup(true, false, mac.port)
+  h.restore(h.key.toString('base64'))
+  await until(() => h.session?.error === 'trust')
+  assert.equal(h.saved, '')
+  h.link.reconnect()
+  await until(() => h.session?.stage === 'standby')
+  assert.ok(h.saved && h.saved !== h.key.toString('base64'))
+  assert.ok(!mac.log.includes('started'))
+  h.callbacks.pagehide()
 })

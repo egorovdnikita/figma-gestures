@@ -21,11 +21,14 @@ struct Wire {
       let proof = Data(base64Encoded: String(fields[2]))
     else { throw WireError.invalid }
     func context(_ purpose: String) -> Data { Data("gc4|\(purpose)|\(nonce)|\(fields[1])".utf8) }
-    guard
-      HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: context("proof"), using: root)
-    else { throw WireError.invalid }
+    // Ранее подключённые панели продолжают работать с прежним ключом.
+    let paired = panelCredential(root)
+    let credential = HMAC<SHA256>.isValidAuthenticationCode(
+      proof, authenticating: context("proof"), using: paired) ? paired : root
+    guard HMAC<SHA256>.isValidAuthenticationCode(
+      proof, authenticating: context("proof"), using: credential) else { throw WireError.invalid }
     func derive(_ name: String) -> SymmetricKey {
-      SymmetricKey(data: HMAC<SHA256>.authenticationCode(for: context(name), using: root))
+      SymmetricKey(data: HMAC<SHA256>.authenticationCode(for: context(name), using: credential))
     }
     sending = derive("camera")
     receiving = derive("panel")

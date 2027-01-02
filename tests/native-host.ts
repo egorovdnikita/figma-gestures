@@ -5,9 +5,9 @@ import WebSocket from 'ws'
 import { authenticate, type Control, type Sample, type CameraStatus } from '../shared/camera'
 import assert from 'node:assert/strict'
 
-export async function helper() {
+export async function helper(mode?: 'approve' | 'deny' | 'expire' | 'wait') {
   const key = randomBytes(32)
-  const process = spawn('.tmp/CameraTests', ['0'])
+  const process = spawn('.tmp/CameraTests', mode ? ['0', mode] : ['0'])
   let log = ''
   process.stdout.on('data', (b) => (log += b))
   process.stderr.on('data', (b) => console.error(b.toString().slice(0, 180)))

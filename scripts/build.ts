@@ -42,7 +42,7 @@ for (const name of ['open', 'pinch', 'point', 'fist', 'thumb', 'two']) {
 }
 const icon = (await readFile('docs/assets/plugin-icon.png')).toString('base64')
 const licenses = await Promise.all(
-  ['ciphers', 'hashes'].map((name) => readFile('node_modules/@noble/' + name + '/LICENSE', 'utf8')),
+  ['ciphers', 'hashes', 'curves'].map((name) => readFile('node_modules/@noble/' + name + '/LICENSE', 'utf8')),
 )
 const credits = [
   'Solar icons by 480 Design via Box UI, CC BY 4.0. Color and orientation adapted.',

@@ -171,6 +171,24 @@ let queue = DispatchQueue(label: "fixture")
 let key = FileHandle.standardInput.readData(ofLength: 32)
 guard key.count == 32, let port = UInt16(CommandLine.arguments[1]) else { exit(3) }
 let server = try Server(queue: queue, key: key, source: Mock(queue), port: port)
+if CommandLine.arguments.count == 3 {
+  let mode = CommandLine.arguments[2]
+  server.promptInterval = 0
+  if mode == "expire" { server.confirmationTimeout = 0.15 }
+  server.confirm = { code, reply in
+    print("confirm \(code)")
+    fflush(stdout)
+    if mode != "wait" {
+      queue.asyncAfter(deadline: .now() + (mode == "expire" ? 0.25 : 0.05)) {
+        reply(mode != "deny")
+      }
+    }
+  }
+  server.dismiss = {
+    print("dismiss")
+    fflush(stdout)
+  }
+}
 server.onAim = { value, _ in
   print(value == nil ? "clear" : "aim")
   fflush(stdout)

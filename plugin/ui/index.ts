@@ -101,12 +101,10 @@ function status(label: string, tone = '') {
 }
 
 const errors: Record<Issue, [string, string]> = {
-  setup: [
-    'Подключи помощник на Mac',
-    'Установи Gesture Controls Camera. Один раз выбери его файл installation.key. Не отправляй этот файл другим людям.',
-  ],
-  wrongFile: ['Нужен файл installation.key', 'Выбери файл, созданный помощником на этом Mac.'],
-  offline: ['Помощник не запущен', 'Открой Gesture Controls Camera в папке «Программы» своего пользователя.'],
+  cancelled: ['Подключение отменено', 'Открой Figma и нажми «Повторить», чтобы получить новый код.'],
+  expired: ['Время вышло', 'Нажми «Повторить» и сверь новый код в течение минуты.'],
+  retry: ['Подожди пару секунд', 'Затем нажми «Повторить», чтобы получить новый код.'],
+  offline: ['Помощник не найден', 'Установи или открой Gesture Controls Camera на Mac и нажми «Повторить».'],
   main: ['Figma не отвечает', 'Перезапусти Gesture Controls в этом файле.'],
   lost: ['Связь потеряна', 'Подключи камеру заново. Управление останется на паузе.'],
   delayed: ['Связь потеряна', 'Помощник перестал отвечать. Подключи камеру заново.'],
@@ -120,7 +118,7 @@ const errors: Record<Issue, [string, string]> = {
   ],
   version: ['Несовместимая версия', 'Обнови помощника и плагин из одной сборки.'],
   occupied: ['Помощник занят', 'Отключи камеру в другой панели Gesture Controls.'],
-  trust: ['Другой ключ подключения', 'Выбери installation.key от помощника на этом Mac.'],
+  trust: ['Подключись заново', 'Нажми «Подключить» и сверь новый код в окне помощника на Mac.'],
 }
 let tracker = new Tracker()
 const view = handView(get('hands') as HTMLCanvasElement)
@@ -225,36 +223,42 @@ function instruction() {
 }
 function pairing() {
   const { stage, error } = session
-  const setup = error === 'setup' || error === 'wrongFile' || error === 'trust'
+  const confirming = stage === 'confirm'
   const calibrating = stage === 'calibration'
   const waiting = stage === 'permission' || stage === 'request'
   const connecting = stage === 'connecting' || stage === 'ready'
   const [title, help] = error
     ? errors[error]
-    : waiting
-      ? [
-          stage === 'permission' ? 'Разреши доступ к камере в macOS' : 'Включаю камеру…',
-          'Доступ нужен только к видео.',
-        ]
-      : [
-          'Управляй прямо на холсте',
-          'Укажи на слой и сделай щипок. Чтобы открыть меню, покажи ладонь и указательный палец другой руки.',
-        ]
+    : confirming
+      ? ['Сверь код на Mac', 'Если код в окне Gesture Controls Camera совпадает, нажми там «Разрешить».']
+      : connecting
+        ? ['Ищу помощника…', '']
+        : waiting
+          ? [
+              stage === 'permission' ? 'Разреши доступ к камере в macOS' : 'Включаю камеру…',
+              'Доступ нужен только к видео.',
+            ]
+          : [
+              'Управляй прямо на холсте',
+              'Укажи на слой и сделай щипок. Чтобы открыть меню, покажи ладонь и указательный палец другой руки.',
+            ]
   status(
-    error
-      ? error === 'setup'
-        ? 'Первый запуск'
-        : 'Нет связи'
-      : calibrating
-        ? 'Калибровка'
-        : connecting
-          ? 'Подключение…'
-          : waiting
-            ? 'Подключаю камеру'
-            : 'Камера выключена',
-    calibrating ? 'on' : error || waiting ? 'wait' : '',
+    confirming
+      ? 'Первый запуск'
+      : error
+        ? 'Нет связи'
+        : calibrating
+          ? 'Калибровка'
+          : connecting
+            ? 'Подключение…'
+            : waiting
+              ? 'Подключаю камеру'
+              : 'Камера выключена',
+    calibrating ? 'on' : error || waiting || confirming ? 'wait' : '',
   )
   text('pairTitle', title)
+  text('pairCode', session.code ?? '')
+  get('pairCode').hidden = !confirming
   text('help', help)
   get('pair').hidden = calibrating
   get('privacy').hidden = stage !== 'standby'
@@ -275,12 +279,12 @@ function pairing() {
     }
     showGuide('none', example, demo)
   }
-  get('cameraGuide').hidden = !setup && error !== 'offline'
+  get('cameraGuide').hidden = error !== 'offline' && error !== 'version'
   text(
     'connect',
-    setup
-      ? 'Выбрать файл'
-      : waiting
+    error === 'trust'
+      ? 'Подключить'
+      : waiting || confirming
         ? 'Отменить'
         : calibrating
           ? 'Отключить'
@@ -289,7 +293,7 @@ function pairing() {
             : 'Включить камеру',
   )
   button('connect').disabled = connecting
-  button('connect').classList.toggle('primary', !waiting && !calibrating)
+  button('connect').classList.toggle('primary', !waiting && !calibrating && !confirming)
   if (calibrating) instruction()
 }
 let pointFrames = 0,
@@ -886,23 +890,15 @@ moveButton.onclick = (event) => {
 button('cameraGuide').onclick = (e) => {
   if (e.isTrusted) send({ type: 'cameraGuide' })
 }
-const cameraFile = get('cameraFile') as HTMLInputElement
-cameraFile.onchange = async () => {
-  const file = cameraFile.files?.[0]
-  cameraFile.value = ''
-  if (!file) return
-  if (file.name !== 'installation.key' || file.size !== 32) return link.pair(new Uint8Array())
-  try {
-    link.pair(new Uint8Array(await file.arrayBuffer()))
-  } catch {
-    link.pair(new Uint8Array())
-  }
-}
 button('connect').onclick = (event) => {
   if (!event.isTrusted || document.hidden) return
   document.body.focus()
-  if (session.error === 'setup' || session.error === 'wrongFile' || session.error === 'trust')
-    return cameraFile.click()
+  if (session.error === 'trust') return link.reconnect()
+  if (
+    session.stage === 'offline' &&
+    ['cancelled', 'expired', 'retry', 'version', 'offline', 'occupied'].includes(session.error ?? '')
+  )
+    return link.connect()
   if (session.stage === 'standby' || session.stage === 'offline') link.start()
   else link.disconnect()
 }

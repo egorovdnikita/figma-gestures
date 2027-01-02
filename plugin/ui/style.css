@@ -1259,6 +1259,13 @@ body.intro #pair p {
   font-size: 12px;
   line-height: 17px;
 }
+#pairCode {
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+}
 body.intro #privacy {
   font-size: 11px;
   color: var(--muted);

@@ -10,6 +10,9 @@ final class Client {
   var preview = false
   var running = false
   var ended = false
+  var pairing: Pairing?
+  var requested = false
+  var closing = false
   init(_ c: NWConnection, _ key: Data) {
     connection = c
     wire = Wire(key: key)
@@ -23,6 +26,12 @@ final class Server {
   let source: Source
   private var clients = [ObjectIdentifier: Client]()
   private var owner: Client?
+  private var confirming: Client?
+  private var nextPrompt: TimeInterval = 0
+  var confirm: ((String, @escaping (Bool) -> Void) -> Void)?
+  var dismiss: () -> Void = {}
+  var confirmationTimeout: TimeInterval = 60
+  var promptInterval: TimeInterval = 3
   private let speech = LocalSpeech()
   private var voiceGeneration = 0
   private func mute() {
@@ -81,7 +90,9 @@ final class Server {
   }
   func tick() {
     for p in Array(clients.values) {
-      if now() - p.lastResponse >= (p.wire.authenticated ? 3.8 : 2.5) {
+      if p === confirming {
+        if now() - p.lastResponse >= confirmationTimeout { finish(p, "expired") }
+      } else if now() - p.lastResponse >= (p.wire.authenticated ? 3.8 : 2.5) {
         drop(p)
       } else if p === owner {
         status(p, .probe)
@@ -107,6 +118,7 @@ final class Server {
   private func drop(_ p: Client) {
     if p.ended { return }
     p.ended = true
+    clearPrompt(p)
     if owner === p {
       mute()
       owner = nil
@@ -115,6 +127,48 @@ final class Server {
     }
     clients.removeValue(forKey: ObjectIdentifier(p))
     p.connection.cancel()
+  }
+  private func clearPrompt(_ p: Client) {
+    if confirming === p {
+      confirming = nil
+      dismiss()
+    }
+  }
+  private func finish(_ p: Client, _ reason: String) {
+    clearPrompt(p)
+    p.closing = true
+    write(p, Data(reason.utf8), text: true, final: true)
+  }
+  private func pair(_ p: Client, _ message: String) throws {
+    guard let confirm, !p.requested, confirming == nil, owner == nil else {
+      return finish(p, "occupied")
+    }
+    if let pairing = p.pairing {
+      p.pairing = nil
+      p.requested = true
+      let verification = try pairing.verify(message)
+      guard now() >= nextPrompt else { return finish(p, "retry") }
+      nextPrompt = now() + promptInterval
+      confirming = p
+      p.lastResponse = now()
+      confirm(verification.code) { [weak self, weak p] allowed in
+        self?.queue.async { [weak self, weak p] in
+          guard let self, let p, p === self.confirming, !p.ended else { return }
+          guard now() - p.lastResponse < self.confirmationTimeout else {
+            return self.finish(p, "expired")
+          }
+          guard allowed, self.owner == nil else { return self.finish(p, "cancelled") }
+          self.clearPrompt(p)
+          p.lastResponse = now()
+          do { self.write(p, try verification.grant(self.key), text: true) }
+          catch { self.drop(p) }
+        }
+      }
+    } else {
+      let pairing = try Pairing(message, challenge: p.wire.challenge)
+      p.pairing = pairing
+      write(p, pairing.offer, text: true)
+    }
   }
   private func read(_ p: Client) {
     p.connection.receiveMessage { [weak self, weak p] data, context, complete, error in
@@ -126,11 +180,18 @@ final class Server {
       do {
         if !p.wire.authenticated {
           guard meta.opcode == .text else { throw WireError.invalid }
+          guard !p.closing, p !== self.confirming else { throw WireError.invalid }
+          if p.pairing != nil || data.starts(with: Data("pair1.".utf8)) {
+            try self.pair(p, String(decoding: data, as: UTF8.self))
+            if !p.ended && !p.closing { self.read(p) }
+            return
+          }
           try p.wire.accept(data)
           if self.owner != nil {
             self.status(p, .occupied, final: true)
             return
           }
+          if let pending = self.confirming { self.finish(pending, "occupied") }
           self.owner = p
           p.lastResponse = now()
           self.status(p, .online)
